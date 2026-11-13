@@ -147,7 +147,7 @@ func ApplicationsHandlers(r *router) ApplicationHandlers {
 	}
 	apps["sql"] = &Application{
 		AllowNoConnect: true,
-		Handler:        r.doExecute(r.SqlHandler),
+		Handler:        r.doExecute(r.SQLHandler),
 	}
 	apps["broadcastChatMessage"] = &Application{
 		AllowNoConnect: true,
