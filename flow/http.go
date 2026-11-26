@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"context"
 	"crypto/md5"
-	"crypto/tls"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -65,7 +64,7 @@ func (r *router) httpRequest(ctx context.Context, scope *Flow, conn model.Connec
 		return nil, err
 	}
 
-	client := buildHttpClient(props)
+	client := r.httpGuard.client(props)
 
 	res, httpErr = client.Do(req)
 	if httpErr != nil {
@@ -117,49 +116,10 @@ func (r *router) httpRequest(ctx context.Context, scope *Flow, conn model.Connec
 
 	var exp map[string]any
 	if exp, ok = props["exportVariables"].(map[string]any); ok {
-		return parseHttpResponse(conn, str, res.Body, exp)
+		return parseHttpResponse(conn, str, r.httpGuard.limitBody(res.Body), exp)
 	}
 
 	return model.CallResponseOK, nil
-}
-
-func buildHttpClient(props map[string]any) *http.Client {
-	client := &http.Client{
-		Timeout: time.Duration(model.IntValueFromMap("timeout", props, 1000)) * time.Millisecond,
-	}
-
-	skipVerify := model.StringValueFromMap("insecureSkipVerify", props, "") == "true"
-	renegotiation := model.StringValueFromMap("renegotiation", props, "")
-
-	if skipVerify || renegotiation != "" {
-		t := &tls.Config{
-			InsecureSkipVerify: skipVerify,
-		}
-
-		switch renegotiation {
-		case "renegotiateNever":
-			t.Renegotiation = tls.RenegotiateNever
-		case "renegotiateOnceAsClient":
-			t.Renegotiation = tls.RenegotiateOnceAsClient
-		case "renegotiateFreelyAsClient":
-			t.Renegotiation = tls.RenegotiateFreelyAsClient
-		}
-
-		// Clone the default transport instead of building a bare one: the
-		// clone inherits the proxy manager hook and the default dial/HTTP2
-		// tunables, which a bare &http.Transport{} would silently drop.
-		transport, ok := http.DefaultTransport.(*http.Transport)
-		if ok {
-			transport = transport.Clone()
-		} else {
-			transport = &http.Transport{}
-		}
-		transport.TLSClientConfig = t
-
-		client.Transport = transport
-	}
-
-	return client
 }
 
 func (r *router) buildRequest(c model.Connection, scope *Flow, props map[string]any) (*http.Request, *model.AppError) {
@@ -203,6 +163,10 @@ func (r *router) buildRequest(c model.Connection, scope *Flow, props map[string]
 		if err != nil {
 			return nil, model.NewAppError("Flow.HttpRequest", "flow.app.http_request.err.args", nil, err.Error(), http.StatusBadRequest)
 		}
+	}
+
+	if err = validateHttpURL(urlParam); err != nil {
+		return nil, model.NewAppError("Flow.HttpRequest", "flow.app.http_request.valid.args", nil, err.Error(), http.StatusBadRequest)
 	}
 
 	if _, ok = props["headers"]; ok {
@@ -272,7 +236,7 @@ func (r *router) buildRequest(c model.Connection, scope *Flow, props map[string]
 	return req, nil
 }
 
-func parseHttpResponse(c model.Connection, contentType string, response io.ReadCloser, exportVariables map[string]any) (model.Response, *model.AppError) {
+func parseHttpResponse(c model.Connection, contentType string, response io.Reader, exportVariables map[string]any) (model.Response, *model.AppError) {
 	var err error
 	var body []byte
 

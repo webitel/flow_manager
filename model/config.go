@@ -28,6 +28,16 @@ type Config struct {
 	Tls                   TLSConfig             `json:"tls"`
 	ProxyConfigFile       string                `json:"proxy_config_file" flag:"proxy_config_file||Proxy settings file (http_proxy/https_proxy/no_proxy) watched for changes" env:"PROXY_CONFIG_FILE"`
 	Health                HealthSettings        `json:"health"`
+	HttpRequest           HttpRequestSettings   `json:"http_request"`
+}
+
+// HttpRequestSettings limits the httpRequest flow app. Private, loopback,
+// link-local, CGNAT and multicast destinations are denied unless listed in
+// AllowedNets.
+type HttpRequestSettings struct {
+	AllowedNets     []string `json:"allowed_nets" flag:"http_request_allowed_nets||Comma-separated IP/CIDR list httpRequest may reach despite the private ranges block" env:"HTTP_REQUEST_ALLOWED_NETS"`
+	MaxTimeout      int      `json:"max_timeout" flag:"http_request_max_timeout|30000|Upper bound of httpRequest timeout, ms" env:"HTTP_REQUEST_MAX_TIMEOUT"`
+	MaxResponseSize int64    `json:"max_response_size" flag:"http_request_max_response_size|10485760|Max httpRequest response body size, bytes" env:"HTTP_REQUEST_MAX_RESPONSE_SIZE"`
 }
 
 type HealthSettings struct {
