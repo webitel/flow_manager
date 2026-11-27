@@ -12,7 +12,7 @@ import (
 )
 
 const (
-	pollingRemoveExpiredUserNotifications = 60 * 1000
+	pollingRemoveExpiredUserNotifications = 60 * 60 * 1000
 )
 
 type userNotificationWatcher struct {

@@ -48,9 +48,11 @@ from n`, map[string]any{
 func (s SqlUserNotificationStore) CleanExpired() (int64, *model.AppError) {
 	res, err := s.GetMaster().Exec(`delete
 from call_center.cc_user_notification t
-where t.created_at < now() - make_interval(days => coalesce((select ss.value::int
-    from call_center.system_settings ss
-    where ss.domain_id = t.domain_id and ss.name = :Name::varchar), 30))`, map[string]any{
+using (select d.dc, coalesce((ss.value)::int, 30) ttl
+       from directory.wbt_domain d
+                left join call_center.system_settings ss on ss.domain_id = d.dc and ss.name = :Name::varchar) s
+where t.domain_id = s.dc
+  and t.created_at < now() - make_interval(days => s.ttl)`, map[string]any{
 		"Name": model.SysNotificationDisplayTimeout,
 	})
 	if err != nil {
