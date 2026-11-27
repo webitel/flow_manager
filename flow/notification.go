@@ -24,6 +24,10 @@ func (r *router) notification(ctx context.Context, scope *Flow, conn model.Conne
 		return nil, err
 	}
 
+	if argv.Type == "" {
+		argv.Type = defaultNotificationType
+	}
+
 	body := map[string]any{
 		"message": argv.Message,
 		"timeout": argv.Timeout,
@@ -43,9 +47,6 @@ func (r *router) notification(ctx context.Context, scope *Flow, conn model.Conne
 		ForUsers: argv.UserIds,
 		Type:     argv.Type,
 		Message:  argv.Message,
-	}
-	if un.Type == "" {
-		un.Type = defaultNotificationType
 	}
 
 	if err = r.fm.SaveUserNotification(ctx, un); err != nil {
