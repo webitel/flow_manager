@@ -1,32 +1,45 @@
 package model
 
+import (
+	"fmt"
+	"os"
+	"path/filepath"
+	"strings"
+)
+
 const (
 	DATABASE_DRIVER_POSTGRES = "postgres"
 )
 
 type Config struct {
-	ConfigFile  *string `json:"-" flag:"config_file||JSON file configuration"`
-	Id          string  `json:"id" flag:"id|1|Service id" env:"ID"`
-	ExternalSql bool    `json:"external_sql" flag:"external_sql|false|Enable external sql query" env:"EXTERNAL_SQL"`
-	AllowUseMQ  bool    `json:"allow_use_mq" flag:"allow_use_mq|false|Allow push message to MQ" env:"ALLOW_USE_MQ"`
-	Record      struct {
+	ConfigFile *string `json:"-" flag:"config_file||JSON file configuration" env:"CONFIG_FILE"`
+	Id         string  `json:"id" flag:"id|1|Service id" env:"ID"`
+	AllowUseMQ bool    `json:"allow_use_mq" flag:"allow_use_mq|false|Allow push message to MQ" env:"ALLOW_USE_MQ"`
+	Record     struct {
 		Sample int `json:"sample" flag:"record_sample|0|Set the sample rate of the recording" env:"RECORD_SAMPLE"`
 	} `json:"record"`
-	DebugImap                    bool              `json:"debug_imap" flag:"debug_imap|false|Debug IMAP protocol" env:"DEBUG_IMAP"`
-	SqlSettings                  SqlSettings       `json:"sql_settings"`
-	MQSettings                   MQSettings        `json:"mq_settings"`
-	RedisSettings                RedisSettings     `json:"redis_settings"`
-	DiscoverySettings            DiscoverySettings `json:"discovery_settings"`
-	PreSignedCertificateLocation string            `json:"presigned_cert" flag:"presigned_cert|/opt/storage/key.pem|Location to pre signed certificate" env:"PRESIGNED_CERT"`
-	Dev                          bool              `json:"dev" flag:"dev|false|Dev mode" env:"DEV"`
-	Esl                          EslSettings       `json:"esl"`
-	WebHook                      WebHookSettings   `json:"web_hook"`
-	Grpc                         GrpcServeSettings `json:"grpc"`
-	// EmailOAuth                   map[string]oauth2.Config `json:"email_oauth2,omitempty"`
-	ChatTemplatesSettings ChatTemplatesSettings `json:"chat_templates_settings,omitempty"`
-	Log                   LogSettings           `json:"log"`
-	Tls                   TLSConfig             `json:"tls"`
-	ProxyConfigFile       string                `json:"proxy_config_file" flag:"proxy_config_file||Proxy settings file (http_proxy/https_proxy/no_proxy) watched for changes" env:"PROXY_CONFIG_FILE"`
+	DebugImap                    bool                  `json:"debug_imap" flag:"debug_imap|false|Debug IMAP protocol" env:"DEBUG_IMAP"`
+	SqlSettings                  SqlSettings           `json:"sql_settings"`
+	MQSettings                   MQSettings            `json:"mq_settings"`
+	RedisSettings                RedisSettings         `json:"redis_settings"`
+	DiscoverySettings            DiscoverySettings     `json:"discovery_settings"`
+	PreSignedCertificateLocation string                `json:"presigned_cert" flag:"presigned_cert|/opt/storage/key.pem|Location to pre signed certificate" env:"PRESIGNED_CERT"`
+	Dev                          bool                  `json:"dev" flag:"dev|false|Dev mode" env:"DEV"`
+	Esl                          EslSettings           `json:"esl"`
+	WebHook                      WebHookSettings       `json:"web_hook"`
+	Grpc                         GrpcServeSettings     `json:"grpc"`
+	ChatTemplatesSettings        ChatTemplatesSettings `json:"chat_templates_settings,omitempty"`
+	Log                          LogSettings           `json:"log"`
+	Tls                          TLSConfig             `json:"tls"`
+	ExternalSQLSettings          ExternalSQLSettings   `json:"external_sql_settings"`
+	ProxyConfigFile              string                `json:"proxy_config_file" flag:"proxy_config_file||Proxy settings file (http_proxy/https_proxy/no_proxy) watched for changes" env:"PROXY_CONFIG_FILE"`
+	Health                       HealthSettings        `json:"health"`
+}
+
+type HealthSettings struct {
+	Address      string `json:"address" flag:"health_address||Health probe server address (/livez, /readyz, /healthz); empty disables it" env:"HEALTH_ADDRESS"`
+	StartTimeout int    `json:"start_timeout" flag:"health_start_timeout|60|Must stay under unit's TimeoutStartSec. Seconds before sd_notify reports READY=1 regardless of check state" env:"HEALTH_START_TIMEOUT"`
+	StopTimeout  int    `json:"stop_timeout" flag:"health_stop_timeout|12|Must exceed DrainHold and fit inside TimeoutStopSec. Seconds budget for readiness drain on shutdown" env:"HEALTH_STOP_TIMEOUT"`
 }
 
 type LogSettings struct {
@@ -66,7 +79,7 @@ func (r *RedisSettings) IsValid() bool {
 }
 
 type GrpcServeSettings struct {
-	Host string `json:"host" flag:"grpc_addr|localhost|GRPC server host" env:"GRPC_ADDR"`
+	Host string `json:"host" flag:"grpc_addr||GRPC server host" env:"GRPC_ADDR"`
 	Port int    `json:"port" flag:"grpc_port|0|GRPC server port" env:"GRPC_PORT"`
 }
 
@@ -91,4 +104,40 @@ type WebHookSettings struct {
 type MQSettings struct {
 	Url   string `json:"url" flag:"amqp|amqp://admin:admin@rabbit:5672?heartbeat=10|AMQP connection" env:"AMQP"`
 	UseIM bool   `json:"use_im" flag:"use_im|false|Use IM handlers" env:"USE_IM"`
+}
+
+type ExternalSQLSettings struct {
+	Enabled                    bool   `json:"enabled" flag:"external_sql|false|Enable use of external SQL stores" env:"EXTERNAL_SQL"`
+	SQLiteSandboxRootDirectory string `json:"sqlite_root_directory" flag:"external_sql_sqlite_sandbox_directory|/var/lib/webitel/webitel-flow-manager/sqlite|Root path for sandbox SQLite access directory" env:"EXTERNAL_SQL_SQLITE_SANDBOX_DIRECTORY"`
+	SQLiteWriteEnabled         bool   `json:"sqlite_write_enabled" flag:"external_sql_sqlite_write_enabled|false|Open SQLite databases in read-write mode" env:"EXTERNAL_SQL_SQLITE_WRITE_ENABLED"`
+}
+
+var ErrEmptyExternalSQLSandbox = NewAppError("Config", "model.config.external_sql_settings.empty", nil, "empty external sql sandbox dir", 400)
+
+func (s *ExternalSQLSettings) Prepare() *AppError {
+	if strings.TrimSpace(s.SQLiteSandboxRootDirectory) == "" {
+		return ErrEmptyExternalSQLSandbox
+	}
+
+	if !filepath.IsAbs(s.SQLiteSandboxRootDirectory) {
+		return NewAppError("Config", "model.config.external_sql_settings.not_absolute", nil, "sandbox root must be absolute", 400)
+	}
+
+	real, err := filepath.EvalSymlinks(filepath.Clean(s.SQLiteSandboxRootDirectory))
+	if err != nil {
+		return NewAppError("Config", "model.config.external_sql_settings.sandbox_root", nil, fmt.Sprintf("sandbox root %+v", err), 400)
+	}
+
+	fi, err := os.Stat(real)
+	if err != nil || !fi.IsDir() {
+		return NewAppError("Config", "model.config.external_sql_settings.sandbox_not_dir", nil, "sandbox root path must be an existing directory", 400)
+	}
+
+	if fi.Mode().Perm()&0o002 != 0 {
+		return NewAppError("Config", "model.config.external_sql_settings.world_writable", nil, "sandbox root must not be a world writable", 400)
+	}
+
+	s.SQLiteSandboxRootDirectory = real
+
+	return nil
 }
