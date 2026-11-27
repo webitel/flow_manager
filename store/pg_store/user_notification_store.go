@@ -50,7 +50,9 @@ func (s SqlUserNotificationStore) CleanExpired() (int64, *model.AppError) {
 from call_center.cc_user_notification t
 where t.created_at < now() - make_interval(days => coalesce((select ss.value::int
     from call_center.system_settings ss
-    where ss.domain_id = t.domain_id and ss.name = 'message_ttl'), 30))`)
+    where ss.domain_id = t.domain_id and ss.name = :Name::varchar), 30))`, map[string]any{
+		"Name": model.SysNotificationDisplayTimeout,
+	})
 	if err != nil {
 		return 0, model.NewAppError("SqlUserNotificationStore.CleanExpired", "store.sql_user_notification.clean_expired.error", nil,
 			err.Error(), extractCodeFromErr(err))
