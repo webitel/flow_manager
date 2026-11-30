@@ -367,7 +367,7 @@ func NewFlowManager() (outApp *FlowManager, outErr error) {
 		return nil, err
 	}
 
-	if fm.kbRetrieval, err = wbt.NewClient(config.DiscoverySettings.Url, kbServiceName, kb.NewRetrievalClient); err != nil {
+	if fm.kbRetrieval, err = newKBRetrieval(config.DiscoverySettings.Url, t); err != nil {
 		return nil, err
 	}
 

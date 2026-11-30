@@ -18,8 +18,6 @@ const KBSearchDefaultTopK = 5
 //
 //nolint:tagliatelle // schema argument names, shared with the flow editor
 type KBSearchArgs struct {
-	// Token is the access token the search runs under.
-	Token string `json:"token"`
 	// Spaces are the knowledge base spaces to search.
 	Spaces []SearchEntity `json:"spaces"`
 	// Query is the search text, usually the client's message.
