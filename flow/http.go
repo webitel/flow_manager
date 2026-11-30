@@ -5,6 +5,7 @@ import (
 	"context"
 	"crypto/md5"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"maps"
@@ -68,6 +69,11 @@ func (r *router) httpRequest(ctx context.Context, scope *Flow, conn model.Connec
 
 	res, httpErr = client.Do(req)
 	if httpErr != nil {
+		if errors.Is(httpErr, errHttpRequestAddrDenied) {
+			// the error text holds the resolved address, don't expose the internal network to the schema
+			scope.log.Warn("http_request: "+httpErr.Error(), wlog.String("url", req.URL.String()))
+			httpErr = errHttpRequestAddrDenied
+		}
 		return nil, model.NewAppError("Flow.HttpRequest", "flow.app.http_request.valid.args", nil, httpErr.Error(), http.StatusBadRequest)
 	}
 	defer res.Body.Close()

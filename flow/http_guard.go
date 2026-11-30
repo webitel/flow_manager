@@ -38,7 +38,15 @@ var (
 var httpRequestDeniedPrefixes = []netip.Prefix{
 	netip.MustParsePrefix("0.0.0.0/8"),
 	netip.MustParsePrefix("100.64.0.0/10"),
+	// local-use NAT64 (RFC 8215), the IPv4 embedding depends on the deployment
+	netip.MustParsePrefix("64:ff9b:1::/48"),
 }
+
+// IPv6 ranges that carry an IPv4 address: the embedded one is what is reached.
+var (
+	httpRequestNAT64Prefix = netip.MustParsePrefix("64:ff9b::/96") // RFC 6052, low 32 bits
+	httpRequest6to4Prefix  = netip.MustParsePrefix("2002::/16")    // RFC 3056, bits 16-47
+)
 
 // httpGuard builds clients for the httpRequest app that can't reach the
 // platform's internal network (SSRF). The destination IP is checked at dial
@@ -122,8 +130,11 @@ func parseAllowedNet(s string) (netip.Prefix, error) {
 }
 
 func (g *httpGuard) isAllowedAddr(a netip.Addr) bool {
-	// ::ffff:127.0.0.1 must be judged as 127.0.0.1
+	// ::ffff:127.0.0.1 must be judged as 127.0.0.1, 64:ff9b::a00:1 as 10.0.0.1
 	a = a.Unmap().WithZone("")
+	if v4, ok := embeddedIPv4(a); ok {
+		a = v4
+	}
 	for _, p := range g.allowed {
 		if p.Contains(a) {
 			return true
@@ -143,6 +154,18 @@ func isDeniedAddr(a netip.Addr) bool {
 		}
 	}
 	return false
+}
+
+// embeddedIPv4 extracts the IPv4 address of NAT64 and 6to4 addresses.
+func embeddedIPv4(a netip.Addr) (netip.Addr, bool) {
+	b := a.As16()
+	switch {
+	case httpRequestNAT64Prefix.Contains(a):
+		return netip.AddrFrom4([4]byte{b[12], b[13], b[14], b[15]}), true
+	case httpRequest6to4Prefix.Contains(a):
+		return netip.AddrFrom4([4]byte{b[2], b[3], b[4], b[5]}), true
+	}
+	return netip.Addr{}, false
 }
 
 // dialControl runs on the already resolved address right before connect.

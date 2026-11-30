@@ -25,6 +25,8 @@ func TestHttpGuardIsAllowedAddr(t *testing.T) {
 		"0.0.0.0", "0.1.2.3", "::",
 		"224.0.0.1", "239.255.255.250", "ff02::1", "255.255.255.255",
 		"::ffff:127.0.0.1", "::ffff:169.254.169.254", "::ffff:10.0.0.1",
+		"64:ff9b::7f00:1", "64:ff9b::a9fe:a9fe", "64:ff9b::a00:1", "64:ff9b:1::808:808",
+		"2002:7f00:1::1", "2002:a00:1::", "2002:a9fe:a9fe::1",
 	}
 	for _, s := range denied {
 		if g.isAllowedAddr(netip.MustParseAddr(s)) {
@@ -35,6 +37,7 @@ func TestHttpGuardIsAllowedAddr(t *testing.T) {
 	allowed := []string{
 		"8.8.8.8", "1.1.1.1", "100.63.255.255", "100.128.0.1", "172.32.0.1",
 		"2001:4860:4860::8888", "::ffff:8.8.8.8",
+		"64:ff9b::808:808", "2002:808:808::1",
 	}
 	for _, s := range allowed {
 		if !g.isAllowedAddr(netip.MustParseAddr(s)) {
@@ -51,7 +54,7 @@ func TestHttpGuardAllowedNets(t *testing.T) {
 		t.Fatalf("expected 3 parsed nets, got %v", g.allowed)
 	}
 
-	for _, s := range []string{"10.10.1.1", "192.168.1.5", "::ffff:192.168.1.5", "172.16.3.3"} {
+	for _, s := range []string{"10.10.1.1", "192.168.1.5", "::ffff:192.168.1.5", "172.16.3.3", "64:ff9b::a0a:101"} {
 		if !g.isAllowedAddr(netip.MustParseAddr(s)) {
 			t.Errorf("%s must be allowed by config", s)
 		}
