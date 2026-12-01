@@ -214,13 +214,7 @@ func (w *routeWatcher) retryDelay(attempts int32) time.Duration {
 	return min(routeRetryMin<<min(max(attempts-1, 0), 16), w.cfg.RouteRetryMaxInterval)
 }
 
-// validJoin accepts only the known results with positive ids, as joinQueue does.
+// validJoin accepts only positive attempt and queue ids, as joinQueue does.
 func validJoin(res *cc.EmailJoinToQueueResponse) bool {
-	switch res.GetResult() {
-	case cc.EmailJoinToQueueResponse_RESULT_CREATED, cc.EmailJoinToQueueResponse_RESULT_ALREADY_ACTIVE,
-		cc.EmailJoinToQueueResponse_RESULT_REPLAYED:
-		return res.GetAttemptId() > 0 && res.GetQueueId() > 0
-	default:
-		return false
-	}
+	return res.GetAttemptId() > 0 && res.GetQueueId() > 0
 }

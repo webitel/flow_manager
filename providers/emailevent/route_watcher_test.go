@@ -51,7 +51,7 @@ func (j *watcherJoiner) EmailJoinToQueue(_ context.Context, in *cc.EmailJoinToQu
 	if j.err != nil {
 		return nil, j.err
 	}
-	return &cc.EmailJoinToQueueResponse{AttemptId: 7, QueueId: 3, Result: cc.EmailJoinToQueueResponse_RESULT_CREATED}, nil
+	return &cc.EmailJoinToQueueResponse{AttemptId: 7, QueueId: 3}, nil
 }
 
 // The watcher joins only the stored queue and ends a route only on a certain outcome.

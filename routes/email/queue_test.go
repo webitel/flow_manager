@@ -85,7 +85,7 @@ func (j *fakeJoiner) EmailJoinToQueue(_ context.Context, in *cc.EmailJoinToQueue
 	if j.set {
 		return j.res, nil
 	}
-	return &cc.EmailJoinToQueueResponse{AttemptId: 7, QueueId: 3, Result: cc.EmailJoinToQueueResponse_RESULT_REPLAYED}, nil
+	return &cc.EmailJoinToQueueResponse{AttemptId: 7, QueueId: 3}, nil
 }
 
 var testLog = wlog.NewLogger(&wlog.LoggerConfiguration{})
@@ -116,7 +116,7 @@ func TestJoinEmailQueueRetriesUnavailable(t *testing.T) {
 			t.Fatal("retry rebuilt the request")
 		}
 	}
-	if conn.vars["cc_attempt_id"] != "7" || conn.vars["cc_queue_id"] != "3" || conn.vars["cc_join_result"] != "replayed" {
+	if len(conn.vars) != 2 || conn.vars["cc_attempt_id"] != "7" || conn.vars["cc_queue_id"] != "3" {
 		t.Fatalf("vars = %v", conn.vars)
 	}
 }
@@ -140,11 +140,9 @@ func TestJoinQueueRejectsLegacyConnection(t *testing.T) {
 
 func TestJoinEmailQueueRejectsInvalidResponse(t *testing.T) {
 	cases := map[string]*cc.EmailJoinToQueueResponse{
-		"nil":            nil,
-		"unspecified":    {AttemptId: 7, QueueId: 3},
-		"unknown result": {AttemptId: 7, QueueId: 3, Result: 99},
-		"no attempt":     {QueueId: 3, Result: cc.EmailJoinToQueueResponse_RESULT_CREATED},
-		"no queue":       {AttemptId: 7, Result: cc.EmailJoinToQueueResponse_RESULT_CREATED},
+		"nil":        nil,
+		"no attempt": {QueueId: 3},
+		"no queue":   {AttemptId: 7},
 	}
 	for name, res := range cases {
 		conn := &fakeEventConn{}
@@ -385,7 +383,7 @@ func TestJoinEmailRoute(t *testing.T) {
 			}
 			if tt.calls == 1 && tt.errId == "" && tt.finish == "" &&
 				(tt.cli.calls[0].QueueId != otherQueue || conn.vars["cc_attempt_id"] != "7" ||
-					conn.vars["cc_queue_id"] != "3" || conn.vars["cc_join_result"] != "replayed") {
+					conn.vars["cc_queue_id"] != "3" || len(conn.vars) != 2) {
 				t.Fatalf("replay request %+v, vars %v", tt.cli.calls[0], conn.vars)
 			}
 		})
