@@ -46,12 +46,6 @@ var defaultJoinRetry = joinRetry{
 	maxDelay:    8 * time.Second,
 }
 
-var joinResults = map[cc.EmailJoinToQueueResponse_Result]string{
-	cc.EmailJoinToQueueResponse_RESULT_CREATED:        "created",
-	cc.EmailJoinToQueueResponse_RESULT_ALREADY_ACTIVE: "already_active",
-	cc.EmailJoinToQueueResponse_RESULT_REPLAYED:       "replayed",
-}
-
 func (r *Router) joinQueue(ctx context.Context, scope *flow.Flow, conn model.EmailConnection, args interface{}) (model.Response, *model.AppError) {
 	event, ok := conn.(model.EmailEventConnection)
 	if !ok {
@@ -94,23 +88,21 @@ func joinEmailQueue(ctx context.Context, cli emailQueueJoiner, conn model.EmailE
 		return nil, joinError(err)
 	}
 
-	// Only the three known results with positive ids count as a join.
-	result, ok := joinResults[res.GetResult()]
-	if res == nil || !ok || res.GetAttemptId() <= 0 || res.GetQueueId() <= 0 {
+	// Only positive attempt and queue ids count as a join.
+	if res.GetAttemptId() <= 0 || res.GetQueueId() <= 0 {
 		return nil, invalidJoinResponse(res)
 	}
 
 	return conn.Set(ctx, model.Variables{
-		"cc_attempt_id":  strconv.FormatInt(res.GetAttemptId(), 10),
-		"cc_queue_id":    strconv.FormatInt(int64(res.GetQueueId()), 10),
-		"cc_join_result": result,
+		"cc_attempt_id": strconv.FormatInt(res.GetAttemptId(), 10),
+		"cc_queue_id":   strconv.FormatInt(int64(res.GetQueueId()), 10),
 	})
 }
 
 func invalidJoinResponse(res *cc.EmailJoinToQueueResponse) *model.AppError {
 	return model.NewAppError("Email.JoinQueue", "email.join_queue.invalid_response", nil,
-		fmt.Sprintf("call_center returned an invalid email join response: attempt_id=%d queue_id=%d result=%s",
-			res.GetAttemptId(), res.GetQueueId(), res.GetResult()),
+		fmt.Sprintf("call_center returned an invalid email join response: attempt_id=%d queue_id=%d",
+			res.GetAttemptId(), res.GetQueueId()),
 		http.StatusInternalServerError)
 }
 

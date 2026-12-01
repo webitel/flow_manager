@@ -60,12 +60,11 @@ The Thread and `email_event_id` come from the event, never from Flow variables.
 Flow started twice for the same event, or another email of a Thread that is
 already queued, creates no second attempt and moves no queue.
 
-On success the Flow gets `cc_attempt_id`, `cc_queue_id` (the queue of the
-attempt, which may differ from the requested one) and `cc_join_result`:
-`created`, `already_active` or `replayed`; an `already_active` or `replayed`
-attempt may already be assigned to an agent. `call_center` being unavailable is
-retried up to 5 times within 25 seconds; any other error, and the IMAP path,
-fail the application.
+On success the Flow gets `cc_attempt_id` and `cc_queue_id` (the queue of the
+attempt, which may differ from the requested one); an attempt of a repeated
+event or an already queued Thread may already be assigned to an agent.
+`call_center` being unavailable is retried up to 5 times within 25 seconds; any
+other error, and the IMAP path, fail the application.
 
 ### Operations
 
