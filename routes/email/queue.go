@@ -46,12 +46,13 @@ var defaultJoinRetry = joinRetry{
 	maxDelay:    8 * time.Second,
 }
 
-func (r *Router) joinQueue(ctx context.Context, scope *flow.Flow, conn model.EmailConnection, args interface{}) (model.Response, *model.AppError) {
+func (r *Router) joinQueue(ctx context.Context, scope *flow.Flow, conn model.EmailConnection, args interface{}) (res model.Response, appErr *model.AppError) {
 	event, ok := conn.(model.EmailEventConnection)
 	if !ok {
 		return nil, model.NewAppError("Email.JoinQueue", "email.join_queue.not_supported", nil,
 			"joinQueue needs a connection started by an email-service event", http.StatusBadRequest)
 	}
+	defer func() { setJoinError(ctx, event, appErr) }()
 
 	var argv QueueParameters
 	if err := r.Decode(scope, args, &argv); err != nil {
@@ -67,6 +68,16 @@ func (r *Router) joinQueue(ctx context.Context, scope *flow.Flow, conn model.Ema
 	}
 
 	return joinEmailQueue(ctx, r.fm, event, queueId, defaultJoinRetry)
+}
+
+// setJoinError keeps the stable ID of a failed join for the schema to branch on;
+// a successful join clears it.
+func setJoinError(ctx context.Context, conn model.EmailConnection, appErr *model.AppError) {
+	errId := ""
+	if appErr != nil {
+		errId = appErr.Id
+	}
+	_, _ = conn.Set(ctx, model.Variables{"cc_join_error": errId})
 }
 
 // joinEmailQueue joins the Thread of the event and stores the cc_* variables.
