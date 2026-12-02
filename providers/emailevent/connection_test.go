@@ -18,7 +18,7 @@ func TestConnectionVariables(t *testing.T) {
     "message_kind": "regular", "thread_kind": "regular", "contact_id": 6,
     "from": [{"address": "a@example.com", "name": "A"}],
     "to": [{"address": "b@example.com", "name": "B"}, {"address": "c@example.com", "name": ""}],
-    "body_text": "text", "body_text_truncated": true,
+    "body_text": "text", "body_text_truncated": true, "to_truncated": true, "attachments_truncated": true,
     "attachments": [{"id": 7, "name": "f.pdf", "size": 8, "mime": "application/pdf", "view_name": null, "channel": "mail"}],
     "unknown": "ignored"
   }
@@ -34,6 +34,8 @@ func TestConnectionVariables(t *testing.T) {
 		"attachments":    `[{"id":7,"name":"f.pdf","size":8,"mime":"application/pdf","view_name":null,"server":"","channel":"mail"}]`,
 		"wbt_contact_id": "6", "email_event_id": "0199b2a4-3c4e-7a10-8f2e-1b2c3d4e5f60",
 		"email_profile_id": "2", "email_thread_id": "4", "email_message_id": "5", "body_truncated": "true",
+		"from_truncated": "false", "sender_truncated": "false", "reply_to_truncated": "false", "to_truncated": "true",
+		"cc_truncated": "false", "attachments_truncated": "true",
 	}
 	for name, value := range want {
 		if vars[name] != value {
