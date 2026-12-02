@@ -285,7 +285,7 @@ type routeStore interface {
 	Route(ctx context.Context, eventId string) (*model.EmailRoute, *model.AppError)
 	BeginFlowRoute(ctx context.Context, owner, eventId string, intent model.EmailRouteIntent, lease time.Duration) (bool, *model.EmailRoute, *model.AppError)
 	FinishRoute(ctx context.Context, owner, eventId string, from model.EmailRouteState, res model.EmailRouteResult) (bool, *model.AppError)
-	RetryRoute(ctx context.Context, owner, eventId string, from model.EmailRouteState, reason string, next time.Time, counted bool) (bool, *model.AppError)
+	RetryRoute(ctx context.Context, owner, eventId string, from model.EmailRouteState, reason string, delay time.Duration, counted bool) (bool, *model.AppError)
 }
 
 // routeWriteTimeout bounds a route write after the join, even when the Flow is gone.
@@ -351,7 +351,7 @@ func joinFlowRoute(ctx context.Context, routes routeStore, cli emailQueueJoiner,
 			if _, appErr := routes.FinishRoute(wctx, owner, conn.EventId(), model.EmailRouteJoining, *failure); appErr != nil {
 				log.Warn("email route intent was not dropped", wlog.Err(appErr))
 			}
-		} else if _, appErr := routes.RetryRoute(wctx, owner, conn.EventId(), model.EmailRouteJoining, err.Error(), time.Now(), false); appErr != nil {
+		} else if _, appErr := routes.RetryRoute(wctx, owner, conn.EventId(), model.EmailRouteJoining, err.Error(), 0, false); appErr != nil {
 			log.Warn("email route was not handed to the watcher", wlog.Err(appErr))
 		}
 
@@ -360,7 +360,7 @@ func joinFlowRoute(ctx context.Context, routes routeStore, cli emailQueueJoiner,
 
 	resp, joinErr := setJoinVariables(ctx, conn, res)
 	if joinErr != nil {
-		if _, appErr := routes.RetryRoute(wctx, owner, conn.EventId(), model.EmailRouteJoining, joinErr.Error(), time.Now(), false); appErr != nil {
+		if _, appErr := routes.RetryRoute(wctx, owner, conn.EventId(), model.EmailRouteJoining, joinErr.Error(), 0, false); appErr != nil {
 			log.Warn("email route was not handed to the watcher", wlog.Err(appErr))
 		}
 

@@ -103,9 +103,9 @@ type EmailEventStore interface {
 	ClaimRoutes(ctx context.Context, owner string, limit int, lease time.Duration) ([]*model.EmailRoute, *model.AppError)
 	// FinishRoute moves a route owner holds in state from to the result and frees it.
 	FinishRoute(ctx context.Context, owner, eventId string, from model.EmailRouteState, res model.EmailRouteResult) (bool, *model.AppError)
-	// RetryRoute frees a route owner holds in state from for another join at next;
+	// RetryRoute frees a route owner holds in state from for another join after delay;
 	// counted spends an attempt.
-	RetryRoute(ctx context.Context, owner, eventId string, from model.EmailRouteState, reason string, next time.Time, counted bool) (bool, *model.AppError)
+	RetryRoute(ctx context.Context, owner, eventId string, from model.EmailRouteState, reason string, delay time.Duration, counted bool) (bool, *model.AppError)
 }
 
 type CallStore interface {

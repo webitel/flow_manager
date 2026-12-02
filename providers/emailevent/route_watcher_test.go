@@ -36,7 +36,7 @@ func (s *watcherStore) FinishRoute(_ context.Context, _, _ string, _ model.Email
 	return !s.finishLost, nil
 }
 
-func (s *watcherStore) RetryRoute(_ context.Context, _, _ string, _ model.EmailRouteState, _ string, _ time.Time, counted bool) (bool, *model.AppError) {
+func (s *watcherStore) RetryRoute(_ context.Context, _, _ string, _ model.EmailRouteState, _ string, _ time.Duration, counted bool) (bool, *model.AppError) {
 	s.retries = append(s.retries, counted)
 	return true, nil
 }

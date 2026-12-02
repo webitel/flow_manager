@@ -81,7 +81,7 @@ func (w *routeWatcher) cycle(ctx context.Context) {
 		}
 		if time.Since(start)+routeJoinTimeout+routeWriteTimeout >= w.cfg.RouteLease {
 			for _, rest := range routes[i:] {
-				w.retry(ctx, rest, "lease ends before the join", time.Now(), false)
+				w.retry(ctx, rest, "lease ends before the join", 0, false)
 			}
 			break
 		}
@@ -152,7 +152,7 @@ func (w *routeWatcher) resolve(ctx context.Context, route *model.EmailRoute, sta
 			LastError: err.Error()}, stats, log.With(wlog.Err(err)))
 	default:
 		// The join may have happened; only the same queue is tried again.
-		if w.retry(ctx, route, err.Error(), time.Now().Add(w.retryDelay(route.Attempts+1)), true) {
+		if w.retry(ctx, route, err.Error(), w.retryDelay(route.Attempts+1), true) {
 			stats.retried++
 		}
 		log.Warn("email route join failed, retrying", wlog.Int("attempt", int(route.Attempts+1)), wlog.Err(err))
@@ -197,11 +197,11 @@ func (w *routeWatcher) finish(ctx context.Context, route *model.EmailRoute, res 
 	}
 }
 
-func (w *routeWatcher) retry(ctx context.Context, route *model.EmailRoute, reason string, next time.Time, counted bool) bool {
+func (w *routeWatcher) retry(ctx context.Context, route *model.EmailRoute, reason string, delay time.Duration, counted bool) bool {
 	wctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), routeWriteTimeout)
 	defer cancel()
 
-	done, appErr := w.store.RetryRoute(wctx, w.owner, route.EventId, route.State, reason, next, counted)
+	done, appErr := w.store.RetryRoute(wctx, w.owner, route.EventId, route.State, reason, delay, counted)
 	if appErr != nil {
 		w.log.Error("email route was not given back", wlog.String("email_event_id", route.EventId), wlog.Err(appErr))
 	}

@@ -297,7 +297,7 @@ func (f *fakeRoutes) FinishRoute(_ context.Context, _, _ string, _ model.EmailRo
 	return true, nil
 }
 
-func (f *fakeRoutes) RetryRoute(context.Context, string, string, model.EmailRouteState, string, time.Time, bool) (bool, *model.AppError) {
+func (f *fakeRoutes) RetryRoute(context.Context, string, string, model.EmailRouteState, string, time.Duration, bool) (bool, *model.AppError) {
 	f.retries++
 	return true, nil
 }

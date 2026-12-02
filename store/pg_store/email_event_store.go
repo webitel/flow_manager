@@ -338,13 +338,14 @@ where event_id = $1 and route_state = $3 and route_locked_by = $2`,
 	return affected == 1, appErr
 }
 
-func (s *SqlEmailEventStore) RetryRoute(ctx context.Context, owner, eventId string, from model.EmailRouteState, reason string, next time.Time, counted bool) (bool, *model.AppError) {
+func (s *SqlEmailEventStore) RetryRoute(ctx context.Context, owner, eventId string, from model.EmailRouteState, reason string, delay time.Duration, counted bool) (bool, *model.AppError) {
+	// ClaimRoutes compares route_next_at with the database clock.
 	r, err := s.GetMaster().WithContext(ctx).Exec(`update flow.email_event
 set route_attempts = route_attempts + case when $6 then 1 else 0 end,
-    route_last_error = left($4, $7), route_next_at = $5,
+    route_last_error = left($4, $7), route_next_at = now() + $5 * interval '1 millisecond',
     route_locked_by = null, route_locked_until = null, updated_at = now()
 where event_id = $1 and route_state = $3 and route_locked_by = $2`,
-		eventId, owner, string(from), reason, next, counted, lastErrorLimit)
+		eventId, owner, string(from), reason, delay.Milliseconds(), counted, lastErrorLimit)
 
 	affected, appErr := emailEventAffected("SqlEmailEventStore.RetryRoute", r, err)
 
