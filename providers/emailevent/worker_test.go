@@ -107,7 +107,7 @@ func (s *settleStore) MarkAccepted(context.Context, string, string) (model.Email
 	return model.EmailEventApplied, nil
 }
 
-func (s *settleStore) Release(context.Context, string, string, string, time.Time) (bool, *model.AppError) {
+func (s *settleStore) Release(context.Context, string, string, string, time.Duration) (bool, *model.AppError) {
 	s.settled = "released"
 	return true, nil
 }

@@ -79,16 +79,16 @@ type EmailEventStore interface {
 	// Claim leases the next due row to owner; nil when none is due.
 	Claim(ctx context.Context, owner string, lease time.Duration) (*model.EmailEvent, *model.AppError)
 	MarkAccepted(ctx context.Context, owner, eventId string) (model.EmailEventAcceptResult, *model.AppError)
-	// Release records a failed launch and returns the row to pending at next.
-	Release(ctx context.Context, owner, eventId, reason string, next time.Time) (bool, *model.AppError)
+	// Release records a failed launch and returns the row to pending after delay.
+	Release(ctx context.Context, owner, eventId, reason string, delay time.Duration) (bool, *model.AppError)
 	// MarkFailed records a failed launch and gives up on the row.
 	MarkFailed(ctx context.Context, owner, eventId, reason string) (bool, *model.AppError)
-	// DeleteAcceptedBefore removes up to limit rows accepted before the time; unfinished
+	// DeleteAcceptedBefore removes up to limit rows accepted more than age ago; unfinished
 	// routes are kept.
-	DeleteAcceptedBefore(ctx context.Context, before time.Time, limit int) (int64, *model.AppError)
-	// DeleteFailedBefore removes up to limit failed rows last updated before the time;
+	DeleteAcceptedBefore(ctx context.Context, age time.Duration, limit int) (int64, *model.AppError)
+	// DeleteFailedBefore removes up to limit failed rows last updated more than age ago;
 	// unfinished routes are kept.
-	DeleteFailedBefore(ctx context.Context, before time.Time, limit int) (int64, *model.AppError)
+	DeleteFailedBefore(ctx context.Context, age time.Duration, limit int) (int64, *model.AppError)
 
 	// InitRoute starts the route of a row owner holds, once: pending with the deadline when needed,
 	// not_needed otherwise. EmailRouteUnset means owner lost the row before the route was written.

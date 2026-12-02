@@ -293,14 +293,14 @@ func (w *worker) retry(ctx context.Context, row *model.EmailEvent, launchErr *mo
 		return
 	}
 
-	next := time.Now().Add(retryDelay(attempts))
-	released, appErr := w.store.Release(ctx, w.owner, row.EventId, launchErr.Error(), next)
+	delay := retryDelay(attempts)
+	released, appErr := w.store.Release(ctx, w.owner, row.EventId, launchErr.Error(), delay)
 	if !w.settled(released, appErr, log) {
 		return
 	}
 
 	log.Warn(msg, wlog.Int("attempt", int(attempts)),
-		wlog.String("retry_at", next.Format(time.RFC3339)), wlog.Err(launchErr))
+		wlog.Duration("retry_in", delay), wlog.Err(launchErr))
 }
 
 func (w *worker) fail(ctx context.Context, row *model.EmailEvent, reason string, log *wlog.Logger) {
