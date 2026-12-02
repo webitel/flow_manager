@@ -1,6 +1,8 @@
 package sqlstore
 
 import (
+	"context"
+
 	"github.com/webitel/flow_manager/model"
 	"github.com/webitel/flow_manager/store"
 )
@@ -14,9 +16,9 @@ func NewSqlSchemaStore(sqlStore SqlStore) store.SchemaStore {
 	return st
 }
 
-func (s SqlSchemaStore) Get(domainId int64, id int) (*model.Schema, *model.AppError) {
+func (s SqlSchemaStore) Get(ctx context.Context, domainId int64, id int) (*model.Schema, *model.AppError) {
 	var out *model.Schema
-	if err := s.GetReplica().SelectOne(&out, `select s.id, s.domain_id, d.name as domain_name, s.name, s.scheme as schema, s.type, s.updated_at
+	if err := s.GetReplica().WithContext(ctx).SelectOne(&out, `select s.id, s.domain_id, d.name as domain_name, s.name, s.scheme as schema, s.type, s.updated_at
 from flow.acr_routing_scheme s
     inner join directory.wbt_domain d on d.dc = s.domain_id
 where s.domain_id = :DomainId and s.id = :Id`, map[string]interface{}{
@@ -29,9 +31,9 @@ where s.domain_id = :DomainId and s.id = :Id`, map[string]interface{}{
 	return out, nil
 }
 
-func (s SqlSchemaStore) GetUpdatedAt(domainId int64, id int) (int64, *model.AppError) {
+func (s SqlSchemaStore) GetUpdatedAt(ctx context.Context, domainId int64, id int) (int64, *model.AppError) {
 	var i int64
-	err := s.GetReplica().SelectOne(&i, `select s.updated_at
+	err := s.GetReplica().WithContext(ctx).SelectOne(&i, `select s.updated_at
 from flow.acr_routing_scheme s
 where id = :Id and domain_id = :DomainId::int8`, map[string]interface{}{
 		"Id":       id,

@@ -50,11 +50,13 @@ func TestWorkerAcceptKeepsStartedFlow(t *testing.T) {
 			w := &worker{Server: &Server{store: st}, log: testLog, minBackoff: time.Millisecond, maxBackoff: time.Millisecond}
 			flowId := int64(1)
 			conn := NewConnection(context.Background(), "flow-1", &InboundMessage{FlowId: &flowId}, testLog)
-			conn.MarkStarted()
+			uncounted := false
+			conn.onClose = func() { uncounted = true }
 
 			w.accept(context.Background(), &model.EmailEvent{EventId: "e"}, conn, testLog)
 
-			if st.calls != len(tt.results) || (conn.Context().Err() != nil) != tt.cancelled {
+			// The Flow stays counted until the router closes it after flow.Route.
+			if st.calls != len(tt.results) || (conn.Context().Err() != nil) != tt.cancelled || uncounted {
 				t.Fatalf("calls %d, flow cancelled %v; want %d, %v", st.calls, conn.Context().Err() != nil, len(tt.results), tt.cancelled)
 			}
 		})
@@ -223,20 +225,17 @@ func TestWorkerPassesFallbackQueue(t *testing.T) {
 	for name, tt := range tests {
 		t.Run(name, func(t *testing.T) {
 			st := &settleStore{}
-			s := &Server{store: st, waker: &fakeWaker{res: tt.res}, log: testLog, conns: make(chan model.Connection), ctx: context.Background()}
-			w := &worker{Server: s, log: testLog, minBackoff: time.Millisecond, maxBackoff: time.Millisecond}
-
 			got := make(chan string, 1)
-			go func() {
-				conn := (<-s.conns).(*Connection)
+			launcher := launcherFunc(func(_ context.Context, conn model.EmailEventConnection) *model.AppError {
 				v, ok := conn.Get("cc_fallback_queue_id")
 				if !ok {
 					v = "<unset>"
 				}
 				got <- v
-				conn.MarkStarted()
-				conn.ReportLaunch(nil)
-			}()
+				return nil
+			})
+			s := &Server{store: st, waker: &fakeWaker{res: tt.res}, log: testLog, launcher: launcher, ctx: context.Background()}
+			w := &worker{Server: s, log: testLog, minBackoff: time.Millisecond, maxBackoff: time.Millisecond}
 
 			w.process(context.Background(), &model.EmailEvent{EventId: "0199b2a4-3c4e-7a10-8f2e-1b2c3d4e5f60", Payload: []byte(eventWithFlow)})
 			if v := <-got; v != tt.want || st.settled != "accepted" {
