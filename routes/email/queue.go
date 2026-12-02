@@ -112,6 +112,12 @@ func emailQueueNumber(value any, maximum int32, field string) (int32, *model.App
 	return int32(n), nil
 }
 
+// queueNotFoundError reports a queue name with no queue; FindQueueByName returns 0 for it.
+func queueNotFoundError(name string) *model.AppError {
+	return model.NewAppError("Email.JoinQueue", "email.join_queue.queue_not_found", nil,
+		"queue "+name+" not found", http.StatusNotFound)
+}
+
 // setJoinError keeps the stable ID of a failed join for the schema to branch on;
 // a successful join clears it.
 func setJoinError(ctx context.Context, conn model.EmailConnection, appErr *model.AppError) {
@@ -143,6 +149,9 @@ func emailJoinRequest(cli emailQueueService, conn model.EmailEventConnection, ar
 		var err *model.AppError
 		if queueId, err = cli.FindQueueByName(conn.DomainId(), argv.Queue.Name); err != nil {
 			return nil, err
+		}
+		if queueId == 0 {
+			return nil, queueNotFoundError(argv.Queue.Name)
 		}
 	}
 	if queueId <= 0 {
