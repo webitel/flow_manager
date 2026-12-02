@@ -130,12 +130,14 @@ where event_id = $1 and state = 'processing' and locked_by = $2`,
 	return model.EmailEventOwnershipLost, nil
 }
 
-func (s *SqlEmailEventStore) Release(ctx context.Context, owner, eventId, reason string, next time.Time) (bool, *model.AppError) {
+func (s *SqlEmailEventStore) Release(ctx context.Context, owner, eventId, reason string, delay time.Duration) (bool, *model.AppError) {
+	// Times are counted on the database clock, which Claim compares with.
 	res, err := s.GetMaster().WithContext(ctx).Exec(`update flow.email_event
-set state = 'pending', attempts = attempts + 1, last_error = left($3, $5), next_attempt_at = $4,
+set state = 'pending', attempts = attempts + 1, last_error = left($3, $5),
+    next_attempt_at = now() + $4 * interval '1 millisecond',
     locked_by = null, locked_until = null, updated_at = now()
 where event_id = $1 and state = 'processing' and locked_by = $2`,
-		eventId, owner, reason, next, lastErrorLimit)
+		eventId, owner, reason, delay.Milliseconds(), lastErrorLimit)
 
 	affected, appErr := emailEventAffected("SqlEmailEventStore.Release", res, err)
 
@@ -154,29 +156,29 @@ where event_id = $1 and state = 'processing' and locked_by = $2`,
 	return affected == 1, appErr
 }
 
-func (s *SqlEmailEventStore) DeleteAcceptedBefore(ctx context.Context, before time.Time, limit int) (int64, *model.AppError) {
+func (s *SqlEmailEventStore) DeleteAcceptedBefore(ctx context.Context, age time.Duration, limit int) (int64, *model.AppError) {
 	// Batches with SKIP LOCKED keep cleanups of several instances from waiting on each other.
 	res, err := s.GetMaster().WithContext(ctx).Exec(`delete from flow.email_event
 where event_id in (
     select event_id from flow.email_event
-    where state = 'accepted' and accepted_at < $1
+    where state = 'accepted' and accepted_at < now() - $1 * interval '1 millisecond'
     order by accepted_at, event_id
     limit $2
     for update skip locked
-)`, before, limit)
+)`, age.Milliseconds(), limit)
 
 	return emailEventAffected("SqlEmailEventStore.DeleteAcceptedBefore", res, err)
 }
 
-func (s *SqlEmailEventStore) DeleteFailedBefore(ctx context.Context, before time.Time, limit int) (int64, *model.AppError) {
+func (s *SqlEmailEventStore) DeleteFailedBefore(ctx context.Context, age time.Duration, limit int) (int64, *model.AppError) {
 	res, err := s.GetMaster().WithContext(ctx).Exec(`delete from flow.email_event
 where event_id in (
     select event_id from flow.email_event
-    where state = 'failed' and updated_at < $1
+    where state = 'failed' and updated_at < now() - $1 * interval '1 millisecond'
     order by updated_at, event_id
     limit $2
     for update skip locked
-)`, before, limit)
+)`, age.Milliseconds(), limit)
 
 	return emailEventAffected("SqlEmailEventStore.DeleteFailedBefore", res, err)
 }

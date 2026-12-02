@@ -144,7 +144,7 @@ func TestEmailEventStore(t *testing.T) {
 		if result, appErr := s.MarkAccepted(ctx, oldOwner, e.EventId); appErr != nil || result != model.EmailEventOwnershipLost {
 			t.Fatalf("accept by the old owner: %v, %v", result, appErr)
 		}
-		if released, appErr := s.Release(ctx, oldOwner, e.EventId, "late", time.Now()); appErr != nil || released {
+		if released, appErr := s.Release(ctx, oldOwner, e.EventId, "late", 0); appErr != nil || released {
 			t.Fatalf("release by the old owner: %v, %v", released, appErr)
 		}
 
@@ -178,7 +178,7 @@ func TestEmailEventStore(t *testing.T) {
 			}
 		}
 
-		deleted, appErr := s.DeleteAcceptedBefore(ctx, time.Now().Add(-time.Hour), 10)
+		deleted, appErr := s.DeleteAcceptedBefore(ctx, time.Hour, 10)
 		if appErr != nil || deleted != 1 {
 			t.Fatalf("cleanup: deleted %d, %v; want 1", deleted, appErr)
 		}
