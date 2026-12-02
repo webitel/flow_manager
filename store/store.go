@@ -72,7 +72,7 @@ type EmailStore interface {
 // EmailEventStore is the Inbox of email-service events. Every write to a claimed
 // row is conditional on the lease of owner, so a worker never overwrites another.
 type EmailEventStore interface {
-	// Insert stores a pending event; false means the event_id is already stored.
+	// Insert stores a new event or requeues a failed event.
 	Insert(ctx context.Context, e *model.EmailEvent) (bool, *model.AppError)
 	// RecoverExpired returns rows with an expired lease to pending.
 	RecoverExpired(ctx context.Context) (int64, *model.AppError)
@@ -85,6 +85,8 @@ type EmailEventStore interface {
 	MarkFailed(ctx context.Context, owner, eventId, reason string) (bool, *model.AppError)
 	// DeleteAcceptedBefore removes up to limit rows accepted before the time.
 	DeleteAcceptedBefore(ctx context.Context, before time.Time, limit int) (int64, *model.AppError)
+	// DeleteFailedBefore removes up to limit failed rows last updated before the time.
+	DeleteFailedBefore(ctx context.Context, before time.Time, limit int) (int64, *model.AppError)
 }
 
 type CallStore interface {
