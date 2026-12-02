@@ -229,13 +229,18 @@ func (s *Server) cleanupLoop(ctx context.Context) {
 // cleanup deletes in batches, so one statement never holds many row locks.
 func (s *Server) cleanup(ctx context.Context) {
 	before := time.Now().Add(-s.cfg.Retention)
+	s.cleanupBefore(ctx, before, model.EmailEventAccepted, s.store.DeleteAcceptedBefore)
+	s.cleanupBefore(ctx, before, model.EmailEventFailed, s.store.DeleteFailedBefore)
+}
 
+func (s *Server) cleanupBefore(ctx context.Context, before time.Time, state model.EmailEventState,
+	remove func(context.Context, time.Time, int) (int64, *model.AppError)) {
 	var total int64
 	for ctx.Err() == nil {
-		deleted, appErr := s.store.DeleteAcceptedBefore(ctx, before, s.cfg.CleanupBatch)
+		deleted, appErr := remove(ctx, before, s.cfg.CleanupBatch)
 		if appErr != nil {
 			if ctx.Err() == nil {
-				s.log.Error("email event cleanup failed", wlog.Err(appErr))
+				s.log.Error("email event cleanup failed", wlog.String("state", string(state)), wlog.Err(appErr))
 			}
 
 			break
@@ -248,6 +253,6 @@ func (s *Server) cleanup(ctx context.Context) {
 	}
 
 	if total > 0 {
-		s.log.Info("accepted email events removed", wlog.Int64("deleted", total))
+		s.log.Info("expired email events removed", wlog.String("state", string(state)), wlog.Int64("deleted", total))
 	}
 }

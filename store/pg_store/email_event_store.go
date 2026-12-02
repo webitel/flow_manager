@@ -25,11 +25,13 @@ func NewSqlEmailEventStore(sqlStore SqlStore) store.EmailEventStore {
 }
 
 func (s *SqlEmailEventStore) Insert(ctx context.Context, e *model.EmailEvent) (bool, *model.AppError) {
-	res, err := s.GetMaster().WithContext(ctx).Exec(`insert into flow.email_event (
+	res, err := s.GetMaster().WithContext(ctx).Exec(`insert into flow.email_event as inbox (
     event_id, domain_id, event_type, schema_version, thread_id, message_id, flow_id, payload
 )
 values ($1, $2, $3, $4, $5, $6, $7, $8::jsonb)
-on conflict (event_id) do nothing`,
+on conflict (event_id) do update
+set state = 'pending', attempts = 0, next_attempt_at = now(), last_error = null, updated_at = now()
+where inbox.state = 'failed'`,
 		e.EventId, e.DomainId, e.EventType, e.SchemaVersion, e.ThreadId, e.MessageId, e.FlowId, string(e.Payload))
 
 	affected, appErr := emailEventAffected("SqlEmailEventStore.Insert", res, err)
@@ -100,7 +102,7 @@ func (s *SqlEmailEventStore) MarkAccepted(ctx context.Context, owner, eventId st
 	db := s.GetMaster().WithContext(ctx)
 	res, err := db.Exec(`update flow.email_event
 set state = 'accepted', accepted_at = now(), accepted_by = $2, locked_by = null,
-    locked_until = null, last_error = null, updated_at = now()
+    locked_until = null, last_error = null, payload = null, updated_at = now()
 where event_id = $1 and state = 'processing' and locked_by = $2`,
 		eventId, owner)
 
@@ -165,6 +167,20 @@ where event_id in (
 )`, before, limit)
 
 	return emailEventAffected("SqlEmailEventStore.DeleteAcceptedBefore", res, err)
+}
+
+func (s *SqlEmailEventStore) DeleteFailedBefore(ctx context.Context, before time.Time, limit int) (int64, *model.AppError) {
+	res, err := s.GetMaster().WithContext(ctx).Exec(`delete from flow.email_event
+where event_id in (
+    select event_id from flow.email_event
+    where state = 'failed' and updated_at < $1
+      and coalesce(route_state, '') not in ('pending', 'joining', 'resolving')
+    order by updated_at, event_id
+    limit $2
+    for update skip locked
+)`, before, limit)
+
+	return emailEventAffected("SqlEmailEventStore.DeleteFailedBefore", res, err)
 }
 
 // routeColumns reads the route part of a row; the deadline is compared on the database clock.
