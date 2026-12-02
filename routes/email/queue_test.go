@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"maps"
 	"net/http"
 	"testing"
 	"time"
@@ -442,5 +443,39 @@ func TestStoredFlowRequest(t *testing.T) {
 			req.FromAddress != "c@example.com" || req.EmailEventId != conn.EventId()) {
 			t.Fatalf("%s: %+v", c.name, req)
 		}
+	}
+}
+
+// mergingConn keeps every variable set, as a real connection does.
+type mergingConn struct {
+	fakeEventConn
+}
+
+func (c *mergingConn) Set(_ context.Context, vars model.Variables) (model.Response, *model.AppError) {
+	if c.vars == nil {
+		c.vars = model.Variables{}
+	}
+	maps.Copy(c.vars, vars)
+	return model.CallResponseOK, nil
+}
+
+// Once the retries run out the schema sees the ID of the failure; a later join clears it.
+func TestJoinErrorVariable(t *testing.T) {
+	ctx := context.Background()
+	conn := &mergingConn{}
+	down := status.Error(codes.Unavailable, "down")
+	var argv QueueParameters
+	argv.Queue.Id = 3
+
+	_, appErr := joinEmailQueue(ctx, &fakeJoiner{errs: []error{down, down, down}}, conn, argv, testRetry)
+	setJoinError(ctx, conn, appErr)
+	if conn.vars["cc_join_error"] != "email.join_queue.unavailable" {
+		t.Fatalf("after failure: vars = %v", conn.vars)
+	}
+
+	_, appErr = joinEmailQueue(ctx, &fakeJoiner{}, conn, argv, testRetry)
+	setJoinError(ctx, conn, appErr)
+	if conn.vars["cc_join_error"] != "" || conn.vars["cc_attempt_id"] != "7" {
+		t.Fatalf("after join: vars = %v", conn.vars)
 	}
 }
