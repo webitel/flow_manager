@@ -119,10 +119,10 @@ func TestJoinEmailQueueRetriesUnavailable(t *testing.T) {
 }
 
 func TestJoinEmailQueueDoesNotRetryPermanentError(t *testing.T) {
-	cli := &fakeJoiner{errs: []error{status.Error(codes.FailedPrecondition, "disabled")}}
+	cli := &fakeJoiner{errs: []error{status.Error(codes.FailedPrecondition, `{"id":"store.sql_member.email_join.queue_disabled"}`)}}
 
 	_, err := joinEmailQueue(context.Background(), cli, &fakeEventConn{}, queueArgs(3), testRetry)
-	if err == nil || err.Id != "email.join_queue.queue_precondition" || len(cli.calls) != 1 {
+	if err == nil || err.Id != "email.join_queue.queue_disabled" || len(cli.calls) != 1 {
 		t.Fatalf("err = %v, calls = %d", err, len(cli.calls))
 	}
 }
