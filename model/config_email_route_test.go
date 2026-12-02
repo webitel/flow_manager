@@ -8,7 +8,7 @@ import (
 
 func TestEmailRouteLeaseValidation(t *testing.T) {
 	cfg := EmailEventsSettings{
-		Prefetch: 20, DeliveryLimit: 20, Workers: 4, Retention: 720 * time.Hour,
+		Prefetch: 20, Workers: 4, Retention: 720 * time.Hour,
 		CleanupInterval: time.Hour, CleanupBatch: 1000, RouteTimeout: time.Minute,
 		RouteWatcherInterval: time.Second, RouteWatcherBatch: 100,
 		RouteLease: 10 * time.Second, RouteRetryMaxInterval: time.Minute, RouteMaxAttempts: 10,

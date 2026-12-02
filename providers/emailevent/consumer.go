@@ -64,7 +64,7 @@ func newConsumer(url, nodeId, runId string, cfg model.EmailEventsSettings, inbox
 func (c *consumer) Run(ctx context.Context) {
 	defer c.log.Info("email events consumer stopped")
 
-	queue, err := inboundQueue(c.cfg.DeliveryLimit)
+	queue, err := inboundQueue()
 	if err != nil {
 		c.log.Error("email events queue config", wlog.Err(err))
 		return
