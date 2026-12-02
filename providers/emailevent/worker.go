@@ -70,7 +70,8 @@ func (w *worker) run(ctx context.Context) {
 			sleep(ctx, pollInterval)
 		default:
 			backoff = 0
-			w.process(ctx, row)
+			// A claimed event is finished even when intake stops.
+			w.process(w.ctx, row)
 		}
 	}
 }
@@ -123,6 +124,8 @@ func (w *worker) process(ctx context.Context, row *model.EmailEvent) {
 	}
 
 	conn := NewConnection(w.ctx, w.nodeId, event, w.Server.log)
+	w.flows.Add(1)
+	conn.onClose = w.flows.Done
 	conn.Set(ctx, model.Variables{"cc_wakeup_result": wakeup})
 	switch outcome, launchErr := w.launch(ctx, conn); outcome {
 	case outcomeStarted:

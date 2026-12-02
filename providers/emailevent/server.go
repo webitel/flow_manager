@@ -21,6 +21,9 @@ const (
 	handshakeTimeout = 10 * time.Second
 	wakeUpTimeout    = 5 * time.Second
 	recoverInterval  = 5 * time.Second
+	// stopTimeout bounds Stop: claimed events and running Flows get this long
+	// to finish, within the 30 s TimeoutStopSec of systemd.
+	stopTimeout = 20 * time.Second
 )
 
 // AttemptWaker wakes the active Email attempt of a Thread in call_center.
@@ -40,8 +43,14 @@ type Server struct {
 	log      *wlog.Logger
 	conns    chan model.Connection
 
+	// ctx carries claimed events and their Flows; it outlives intake.
 	ctx    context.Context //nolint:containedctx
 	cancel context.CancelFunc
+	// intake runs the consumer, claims and upkeep; Stop ends it first.
+	intake      context.Context //nolint:containedctx
+	stopIntake  context.CancelFunc
+	flows       sync.WaitGroup
+	stopTimeout time.Duration
 
 	mu          sync.Mutex
 	stopped     bool
@@ -62,6 +71,7 @@ func NewServer(nodeId string, cfg model.EmailEventsSettings, amqpUrl string, st 
 	runId := model.NewId()
 	log = log.With(wlog.String("node_id", nodeId))
 	ctx, cancel := context.WithCancel(context.Background())
+	intake, stopIntake := context.WithCancel(ctx)
 
 	return &Server{
 		nodeId:   nodeId,
@@ -74,6 +84,10 @@ func NewServer(nodeId string, cfg model.EmailEventsSettings, amqpUrl string, st 
 		conns:    make(chan model.Connection),
 		ctx:      ctx,
 		cancel:   cancel,
+
+		intake:      intake,
+		stopIntake:  stopIntake,
+		stopTimeout: stopTimeout,
 	}, nil
 }
 
@@ -120,16 +134,36 @@ func (s *Server) Consume() <-chan model.Connection {
 	return s.conns
 }
 
-// Stop cancels the running Flows too: their connections derive from the server.
+// Stop ends intake, then gives claimed events and running Flows stopTimeout to
+// finish before cancelling them.
 func (s *Server) Stop() {
 	s.mu.Lock()
+	if s.stopped {
+		s.mu.Unlock()
+		return
+	}
 	s.stopped = true
 	s.mu.Unlock()
 
+	s.stopIntake()
+	drained := make(chan struct{})
+	go func() {
+		s.wg.Wait()
+		// Workers, the only senders, have returned; no Flow starts any more.
+		s.closeOnce.Do(func() { close(s.conns) })
+		s.flows.Wait()
+		close(drained)
+	}()
+
+	timer := time.NewTimer(s.stopTimeout)
+	defer timer.Stop()
+	select {
+	case <-drained:
+	case <-timer.C:
+		s.log.Warn("email flows cancelled at shutdown", wlog.Duration("timeout", s.stopTimeout))
+	}
+
 	s.cancel()
-	s.wg.Wait()
-	// Workers, the only senders, have returned.
-	s.closeOnce.Do(func() { close(s.conns) })
 }
 
 // spawn starts goroutines unless the server is stopped.
@@ -145,7 +179,7 @@ func (s *Server) spawn(runs ...func(context.Context)) bool {
 	for _, run := range runs {
 		go func() {
 			defer s.wg.Done()
-			run(s.ctx)
+			run(s.intake)
 		}()
 	}
 

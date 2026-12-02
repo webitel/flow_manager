@@ -39,6 +39,9 @@ type Connection struct {
 	ctx                context.Context //nolint:containedctx
 	cancel             context.CancelFunc
 	log                *wlog.Logger
+	// onClose runs once: when the started Flow ends or its launch is given up.
+	onClose   func()
+	closeOnce sync.Once
 }
 
 var (
@@ -253,10 +256,27 @@ func (c *Connection) ParseText(text string, ops ...model.ParseOption) string {
 	return model.ParseText(c, text, ops...)
 }
 
-// Close cancels the Flow; a launch that has not started is abandoned.
+// Close cancels the Flow; a launch that has not started is abandoned. A started
+// Flow stays counted until FlowEnded.
 func (c *Connection) Close() *model.AppError {
-	c.Abandon()
+	if c.Abandon() {
+		c.release()
+	}
 	c.cancel()
 
 	return nil
+}
+
+// FlowEnded closes the connection once flow.Route has returned.
+func (c *Connection) FlowEnded() {
+	c.cancel()
+	c.release()
+}
+
+func (c *Connection) release() {
+	c.closeOnce.Do(func() {
+		if c.onClose != nil {
+			c.onClose()
+		}
+	})
 }
