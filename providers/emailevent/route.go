@@ -7,8 +7,8 @@ import (
 	"github.com/webitel/flow_manager/model"
 )
 
-// Stable ids call_center sends as the status message when the queue cannot take the
-// email; the join certainly did not happen.
+// Stable ids call_center sends, as a bare message or in AppError JSON, when the queue
+// cannot take the email; the join certainly did not happen.
 const (
 	joinQueueNotFound     = "store.sql_member.email_join.queue_not_found"
 	joinQueuePrecondition = "store.sql_member.email_join.queue_precondition"
@@ -27,12 +27,14 @@ const (
 // the Flow intent is dropped, the fallback ends; nil keeps the state, as the join may have happened.
 func JoinFailure(from model.EmailRouteState, err error) *model.EmailRouteResult {
 	st := status.Convert(err)
+	id := model.EmailJoinErrorId(st.Message())
 
 	reason := ""
 	switch {
-	case st.Code() == codes.NotFound && st.Message() == joinQueueNotFound:
+	case st.Code() == codes.NotFound && id == joinQueueNotFound:
 		reason = RouteReasonQueueNotFound
-	case st.Code() == codes.FailedPrecondition && st.Message() == joinQueuePrecondition:
+	case st.Code() == codes.FailedPrecondition &&
+		(id == joinQueuePrecondition || id == model.EmailJoinQueueType || id == model.EmailJoinQueueDisabled):
 		reason = RouteReasonQueuePrecondition
 	case st.Code() == codes.InvalidArgument:
 		reason = RouteReasonInvalidArgument
