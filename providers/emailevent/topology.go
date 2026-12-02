@@ -12,15 +12,19 @@ import (
 const (
 	Exchange                = "email.events"
 	InboundQueue            = "flow.email.inbound"
-	DeadLetterExchange      = "email.events.dlx"
+	DeadLetterExchange      = "flow.email.inbound.dlx"
 	InboundDeadLetterQueue  = "flow.email.inbound.dlq"
 	HeaderEventId           = "x-event-id"
 	deadLetterAnyRoutingKey = ""
 )
 
+// deliveryLimit is fixed: the argument of a quorum queue cannot change, and a
+// delivery-limit policy can only lower it.
+const deliveryLimit = 20
+
 // inboundQueue is the consumed queue; deliveryLimit moves an event that keeps
 // coming back unacknowledged to the dead letter queue.
-func inboundQueue(deliveryLimit int) (*rabbitmq.QueueConfig, error) {
+func inboundQueue() (*rabbitmq.QueueConfig, error) {
 	return rabbitmq.NewQueueConfig(InboundQueue,
 		rabbitmq.WithQueueTypeQuorum(),
 		rabbitmq.WithQueueArgument("x-dead-letter-exchange", DeadLetterExchange),
