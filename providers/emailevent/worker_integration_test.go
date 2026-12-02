@@ -7,6 +7,7 @@ import (
 	"database/sql"
 	"net/http"
 	"os"
+	"path/filepath"
 	"testing"
 
 	"github.com/go-gorp/gorp"
@@ -32,6 +33,10 @@ func TestWorkerRecordsLaunch(t *testing.T) {
 	if err != nil {
 		t.Fatalf("read migration: %v", err)
 	}
+	upgrade, err := os.ReadFile(filepath.Join(filepath.Dir(migration), "email_service_inbox_accepted_by.sql"))
+	if err != nil {
+		t.Fatalf("read accepted_by migration: %v", err)
+	}
 	db, err := sql.Open("postgres", dsn)
 	if err != nil {
 		t.Fatalf("open database: %v", err)
@@ -42,6 +47,9 @@ func TestWorkerRecordsLaunch(t *testing.T) {
 	}
 	if _, err := db.Exec(string(ddl)); err != nil {
 		t.Fatalf("migrate: %v", err)
+	}
+	if _, err := db.Exec(string(upgrade)); err != nil {
+		t.Fatalf("add accepted_by: %v", err)
 	}
 
 	st := sqlstore.NewSqlEmailEventStore(masterOnly{db: &gorp.DbMap{Db: db, Dialect: &sqlstore.PostgresJSONDialect{}}})

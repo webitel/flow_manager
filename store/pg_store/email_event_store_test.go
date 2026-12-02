@@ -6,6 +6,7 @@ import (
 	"context"
 	"database/sql"
 	"os"
+	"path/filepath"
 	"testing"
 	"time"
 
@@ -23,7 +24,7 @@ type masterOnly struct {
 
 func (s masterOnly) GetMaster() *gorp.DbMap { return s.db }
 
-// emailEventStore applies the call_center migration to the database of
+// emailEventStore applies the call_center migrations to the database of
 // FLOW_TEST_POSTGRES_DSN and empties the Inbox.
 func emailEventStore(t *testing.T) (*SqlEmailEventStore, *sql.DB) {
 	t.Helper()
@@ -37,6 +38,10 @@ func emailEventStore(t *testing.T) (*SqlEmailEventStore, *sql.DB) {
 	if err != nil {
 		t.Fatalf("read migration: %v", err)
 	}
+	upgrade, err := os.ReadFile(filepath.Join(filepath.Dir(migration), "email_service_inbox_accepted_by.sql"))
+	if err != nil {
+		t.Fatalf("read accepted_by migration: %v", err)
+	}
 
 	db, err := sql.Open("postgres", dsn)
 	if err != nil {
@@ -44,7 +49,7 @@ func emailEventStore(t *testing.T) (*SqlEmailEventStore, *sql.DB) {
 	}
 	t.Cleanup(func() { _ = db.Close() })
 
-	for _, query := range []string{`create schema if not exists flow`, string(ddl), `truncate flow.email_event`} {
+	for _, query := range []string{`create schema if not exists flow`, string(ddl), string(upgrade), `truncate flow.email_event`} {
 		if _, err := db.Exec(query); err != nil {
 			t.Fatalf("prepare database: %v", err)
 		}
@@ -129,6 +134,9 @@ func TestEmailEventStore(t *testing.T) {
 			if result, appErr := s.MarkAccepted(ctx, newOwner, e.EventId); appErr != nil || result != want {
 				t.Fatalf("accept by the new owner: %v, %v; want %v", result, appErr, want)
 			}
+		}
+		if result, appErr := s.MarkAccepted(ctx, oldOwner, e.EventId); appErr != nil || result != model.EmailEventOwnershipLost {
+			t.Fatalf("late accept by the old owner: %v, %v", result, appErr)
 		}
 	})
 
