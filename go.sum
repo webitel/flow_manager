@@ -284,8 +284,8 @@ github.com/prometheus/procfs v0.0.8/go.mod h1:7Qr8sr6344vo1JqZ6HhLceV9o3AJ1Ff+Gx
 github.com/prometheus/procfs v0.22.0 h1:6q9+/JL9IKAPbCmBrv9n5O5Ty3NKnciV5X7YGw0oics=
 github.com/prometheus/procfs v0.22.0/go.mod h1:CvmFr/GVhIjIvWJZW3tgkODBQMRIf0EyWMQLHCHab58=
 github.com/prometheus/tsdb v0.7.1/go.mod h1:qhTCs0VvXwvX/y3TZrWD7rabWM+ijKTux40TwIPHuXU=
-github.com/rabbitmq/amqp091-go v1.10.0 h1:STpn5XsHlHGcecLmMFCtg7mqq0RnD+zFr4uzukfVhBw=
-github.com/rabbitmq/amqp091-go v1.10.0/go.mod h1:Hy4jKW5kQART1u+JkDTF9YYOQUHXqMuhrgxOEeS7G4o=
+github.com/rabbitmq/amqp091-go v1.13.0 h1:L8NA1WtF76C6KA3LAoufjfLgbist/If1UQYcsOjtxXA=
+github.com/rabbitmq/amqp091-go v1.13.0/go.mod h1:Hy4jKW5kQART1u+JkDTF9YYOQUHXqMuhrgxOEeS7G4o=
 github.com/redis/go-redis/v9 v9.5.5 h1:51VEyMF8eOO+NUHFm8fpg+IOc1xFuFOhxs3R+kPu1FM=
 github.com/redis/go-redis/v9 v9.5.5/go.mod h1:hdY0cQFCN4fnSYT6TkisLufl/4W5UIXyv0b/CLO2V2M=
 github.com/robertkrimen/otto v0.3.0 h1:5RI+8860NSxvXywDY9ddF5HcPw0puRsd8EgbXV0oqRE=
@@ -345,6 +345,8 @@ github.com/webitel/webitel-go-kit/infra/httpproxy v0.0.0-20260707115612-427dabf8
 github.com/webitel/webitel-go-kit/infra/httpproxy v0.0.0-20260707115612-427dabf84692/go.mod h1:lT5enykvkI6K5Y+OKs8vKwNeUuPDBGlGO16msti72Fg=
 github.com/webitel/webitel-go-kit/infra/otel v0.7.1 h1:K77jEmXz6Hl4DBtgC9YhqyJswBZyUD4wlxkJgQUl3fY=
 github.com/webitel/webitel-go-kit/infra/otel v0.7.1/go.mod h1:VB0eZhLv9btOdKXKXlq4YwKsz5NsDyvUEVM5PPpFVB4=
+github.com/webitel/webitel-go-kit/infra/pubsub/rabbitmq v0.3.1-0.20261202123210-1807df840e43 h1:45ra/jYxFV+P0qQAEFlYAVpdN5IBvTy4apGA+zi0jU8=
+github.com/webitel/webitel-go-kit/infra/pubsub/rabbitmq v0.3.1-0.20261202123210-1807df840e43/go.mod h1:YBdvznJ1vvTSIzQPemfLEPOH9+wkZAuOFZciDiG5Xog=
 github.com/webitel/webitel-go-kit/pkg/logging v0.1.1 h1:bjJoLlBYfqszYFLUuOPxu6XNkpUp5k4W0DpUkvi4Gvo=
 github.com/webitel/webitel-go-kit/pkg/logging v0.1.1/go.mod h1:pbc/NQTMSydE3VXzsYqa/WmmHnfqjPUfvQq9R4Dg5Lw=
 github.com/webitel/wlog v0.0.0-20250325101442-de4f125c1ec7 h1:Qi/ustGBfh13I6aZ/ljul679SPJmHbZzFn9h43eloLg=
