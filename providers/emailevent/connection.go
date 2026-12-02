@@ -17,39 +17,25 @@ import (
 	"github.com/webitel/flow_manager/model"
 )
 
-type launchState int
-
-const (
-	launchPending launchState = iota
-	launchStarted
-	launchAbandoned
-)
-
-// Connection hands one Inbox event to the email router; the worker that claimed
-// the event waits for its launch result.
+// Connection hands one Inbox event to the email router.
 type Connection struct {
 	mu        sync.RWMutex
 	event     *InboundMessage
 	nodeId    string
 	schemaId  int
 	variables model.Variables
-	state     launchState
-	launched  chan *model.AppError
 	ctx       context.Context //nolint:containedctx
 	cancel    context.CancelFunc
 	log       *wlog.Logger
-	// onClose runs once: when the started Flow ends or its launch is given up.
+	// onClose runs once: when the Flow ends or its launch fails.
 	onClose   func()
 	closeOnce sync.Once
 }
 
-var (
-	_ model.EmailLaunchConnection = (*Connection)(nil)
-	_ model.EmailEventConnection  = (*Connection)(nil)
-)
+var _ model.EmailEventConnection = (*Connection)(nil)
 
 // NewConnection needs an event with flow_id. ctx belongs to the server, so the
-// Flow outlives the worker and its handshake.
+// Flow outlives the worker.
 func NewConnection(ctx context.Context, nodeId string, event *InboundMessage, log *wlog.Logger) *Connection {
 	ctx, cancel := context.WithCancel(ctx)
 
@@ -58,7 +44,6 @@ func NewConnection(ctx context.Context, nodeId string, event *InboundMessage, lo
 		nodeId:    nodeId,
 		schemaId:  int(*event.FlowId),
 		variables: variables(event),
-		launched:  make(chan *model.AppError, 1),
 		ctx:       ctx,
 		cancel:    cancel,
 		log: log.With(
@@ -112,45 +97,6 @@ func addresses(list []Address) string {
 	}
 
 	return strings.Join(values, ",")
-}
-
-// MarkStarted moves a pending launch to started; false once it was abandoned.
-func (c *Connection) MarkStarted() bool {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-
-	if c.state != launchPending {
-		return c.state == launchStarted
-	}
-	c.state = launchStarted
-
-	return true
-}
-
-// Abandon moves a pending launch to abandoned; false once the Flow started.
-func (c *Connection) Abandon() bool {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-
-	if c.state != launchPending {
-		return c.state == launchAbandoned
-	}
-	c.state = launchAbandoned
-
-	return true
-}
-
-// ReportLaunch never blocks: only the first result is kept.
-func (c *Connection) ReportLaunch(err *model.AppError) {
-	select {
-	case c.launched <- err:
-	default:
-	}
-}
-
-// LaunchResult delivers the result of ReportLaunch.
-func (c *Connection) LaunchResult() <-chan *model.AppError {
-	return c.launched
 }
 
 func (c *Connection) Type() model.ConnectionType {
@@ -243,27 +189,15 @@ func (c *Connection) ParseText(text string, ops ...model.ParseOption) string {
 	return model.ParseText(c, text, ops...)
 }
 
-// Close cancels the Flow; a launch that has not started is abandoned. A started
-// Flow stays counted until FlowEnded.
+// Close cancels the Flow and uncounts it once; the router calls it after
+// flow.Route returns.
 func (c *Connection) Close() *model.AppError {
-	if c.Abandon() {
-		c.release()
-	}
 	c.cancel()
-
-	return nil
-}
-
-// FlowEnded closes the connection once flow.Route has returned.
-func (c *Connection) FlowEnded() {
-	c.cancel()
-	c.release()
-}
-
-func (c *Connection) release() {
 	c.closeOnce.Do(func() {
 		if c.onClose != nil {
 			c.onClose()
 		}
 	})
+
+	return nil
 }

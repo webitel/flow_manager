@@ -5,6 +5,7 @@ import (
 	"sync"
 
 	"github.com/webitel/flow_manager/model"
+	"github.com/webitel/flow_manager/providers/emailevent"
 	"github.com/webitel/wlog"
 )
 
@@ -34,9 +35,11 @@ func (f *FlowManager) Listen() {
 		go f.listenInboundEmail(f.stop, &wg, f.mailServer)
 	}
 
-	if f.emailEventServer != nil {
-		wg.Add(1)
-		go f.listenInboundEmail(f.stop, &wg, f.emailEventServer)
+	// Inbox workers start Flows through the email router, which exists by now.
+	if srv, ok := f.emailEventServer.(*emailevent.Server); ok {
+		if launcher, ok := f.EmailRouter.(model.EmailEventLauncher); ok {
+			srv.StartWorkers(launcher)
+		}
 	}
 
 	if f.channelServer != nil {
