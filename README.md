@@ -23,9 +23,9 @@ table is created by the `call_center` migration `26.dev/email_service_inbox.sql`
 | `email_events_prefetch` | `EMAIL_EVENTS_PREFETCH` | `20` | Unacknowledged deliveries per consumer, at most 65535 |
 | `email_events_delivery_limit` | `EMAIL_EVENTS_DELIVERY_LIMIT` | `20` | Deliveries before an event goes to the dead letter queue |
 | `email_events_workers` | `EMAIL_EVENTS_WORKERS` | `4` | Inbox workers per instance |
-| `email_events_retention` | `EMAIL_EVENTS_RETENTION` | `720h` | How long accepted events are kept for deduplication |
+| `email_events_retention` | `EMAIL_EVENTS_RETENTION` | `720h` | Retention from acceptance for `accepted` and from last update for `failed` |
 | `email_events_cleanup_interval` | `EMAIL_EVENTS_CLEANUP_INTERVAL` | `1h` | Interval between Inbox cleanups |
-| `email_events_cleanup_batch` | `EMAIL_EVENTS_CLEANUP_BATCH` | `1000` | Accepted events deleted per statement, at most 10000 |
+| `email_events_cleanup_batch` | `EMAIL_EVENTS_CLEANUP_BATCH` | `1000` | Expired events deleted per statement, at most 10000 |
 
 Durations use Go syntax (`720h`, not `30d`). Startup fails when a value is zero,
 negative or unparsable, or exceeds its limit.
@@ -70,8 +70,10 @@ other error, and the IMAP path, fail the application.
 
 An Inbox row is `pending` until a worker claims it, `processing` while a worker
 holds its lease, `accepted` once its Flow started (or it has no `flow_id`), and
-`failed` when it can never start: an unsupported event, or a schema still
-missing after 5 launches. Failed rows are kept until removed by hand:
+`failed` when launch attempts stop, such as when a schema is still missing after
+5 launches. Redelivery with the same `event_id` returns a `failed` row to
+`pending` and resets the attempt count. To inspect failed events within the
+retention period, query the Inbox:
 
 ```sql
 SELECT event_id, domain_id, thread_id, message_id, flow_id, attempts, last_error, updated_at
@@ -80,6 +82,22 @@ WHERE state = 'failed'
 ORDER BY updated_at DESC;
 ```
 
+Acceptance clears `payload` and retains the row for deduplication. Apply the
+`call_center` migration `26.dev/email_service_inbox.sql` before updating
+`flow_manager`.
+
 Events that could not be stored at all are in the `flow.email.inbound.dlq`
 queue. A lease of a stopped worker expires after a minute, and another worker
 takes the event over.
+
+Each event carries the whole email, so limit the dead letter queue with a
+RabbitMQ policy; queue arguments cannot change on a queue that already exists.
+Expired or overflowing messages are dropped, so handle an event within the TTL:
+
+```bash
+rabbitmqctl set_policy flow-email-inbound-dlq '^flow\.email\.inbound\.dlq$' \
+  '{"message-ttl":604800000,"max-length":10000,"max-length-bytes":1073741824,"overflow":"drop-head"}' \
+  --apply-to queues --priority 10
+```
+
+Only one policy applies to a queue, the one with the highest priority.
