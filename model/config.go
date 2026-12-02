@@ -106,9 +106,9 @@ type EmailEventsSettings struct {
 	Prefetch        int           `json:"prefetch" flag:"email_events_prefetch|20|Unacknowledged email events per consumer" env:"EMAIL_EVENTS_PREFETCH"`
 	DeliveryLimit   int           `json:"delivery_limit" flag:"email_events_delivery_limit|20|Deliveries of an email event before it goes to the DLQ" env:"EMAIL_EVENTS_DELIVERY_LIMIT"`
 	Workers         int           `json:"workers" flag:"email_events_workers|4|Inbox workers starting Flows from email events" env:"EMAIL_EVENTS_WORKERS"`
-	Retention       time.Duration `json:"retention" flag:"email_events_retention|720h|How long accepted email events are kept for deduplication" env:"EMAIL_EVENTS_RETENTION"`
+	Retention       time.Duration `json:"retention" flag:"email_events_retention|720h|How long accepted and failed Inbox events are kept" env:"EMAIL_EVENTS_RETENTION"`
 	CleanupInterval time.Duration `json:"cleanup_interval" flag:"email_events_cleanup_interval|1h|Interval between Inbox cleanups" env:"EMAIL_EVENTS_CLEANUP_INTERVAL"`
-	CleanupBatch    int           `json:"cleanup_batch" flag:"email_events_cleanup_batch|1000|Accepted email events deleted per statement" env:"EMAIL_EVENTS_CLEANUP_BATCH"`
+	CleanupBatch    int           `json:"cleanup_batch" flag:"email_events_cleanup_batch|1000|Expired Inbox events deleted per statement" env:"EMAIL_EVENTS_CLEANUP_BATCH"`
 }
 
 const (

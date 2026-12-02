@@ -94,6 +94,25 @@ func TestEmailEventStore(t *testing.T) {
 				t.Fatalf("insert %d: inserted %v, err %v; want %v", i+1, inserted, appErr, want)
 			}
 		}
+
+		// A failed event returns to pending with no attempts spent; an accepted one stays.
+		for _, c := range []struct{ set, state string }{
+			{`state = 'failed', attempts = 5, last_error = 'x'`, "pending"},
+			{`state = 'accepted', accepted_at = now()`, "accepted"},
+		} {
+			if _, err := db.Exec(`update flow.email_event set `+c.set+` where event_id = $1`, e.EventId); err != nil {
+				t.Fatalf("set state: %v", err)
+			}
+			inserted, appErr := s.Insert(ctx, e)
+			var state string
+			var attempts int
+			if err := db.QueryRow(`select state, attempts from flow.email_event where event_id = $1`, e.EventId).Scan(&state, &attempts); err != nil {
+				t.Fatalf("read row: %v", err)
+			}
+			if appErr != nil || inserted != (c.state == "pending") || state != c.state || attempts != 0 {
+				t.Fatalf("redelivery after %s: inserted %v, err %v, state %s, attempts %d", c.set, inserted, appErr, state, attempts)
+			}
+		}
 	})
 
 	t.Run("a worker that lost its lease cannot finish the row", func(t *testing.T) {
