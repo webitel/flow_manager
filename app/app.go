@@ -328,6 +328,11 @@ func NewFlowManager() (outApp *FlowManager, outErr error) {
 func (f *FlowManager) Shutdown() {
 	wlog.Info("stopping Server...")
 
+	// Email Flows still need the listener, discovery and call_center to finish.
+	if f.emailEventServer != nil {
+		f.emailEventServer.Stop()
+	}
+
 	if f.proxyWatchStop != nil {
 		f.proxyWatchStop()
 	}
