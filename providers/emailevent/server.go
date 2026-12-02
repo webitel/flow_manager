@@ -44,7 +44,8 @@ type Server struct {
 
 var _ model.Server = (*Server)(nil)
 
-func NewServer(nodeId string, cfg model.EmailEventsSettings, amqpUrl string, st store.EmailEventStore, log *wlog.Logger) (*Server, error) {
+// otelLogs sends the logs of the RabbitMQ client to OpenTelemetry, stderr otherwise.
+func NewServer(nodeId string, cfg model.EmailEventsSettings, amqpUrl string, st store.EmailEventStore, log *wlog.Logger, otelLogs bool) (*Server, error) {
 	if err := cfg.Validate(); err != nil {
 		return nil, fmt.Errorf("email events: %w", err)
 	}
@@ -59,7 +60,7 @@ func NewServer(nodeId string, cfg model.EmailEventsSettings, amqpUrl string, st 
 		runId:    runId,
 		cfg:      cfg,
 		store:    st,
-		consumer: newConsumer(amqpUrl, nodeId, runId, cfg, st, log),
+		consumer: newConsumer(amqpUrl, nodeId, runId, cfg, st, log, otelLogs),
 		log:      log.With(wlog.String("component", "email_events")),
 		conns:    make(chan model.Connection),
 		ctx:      ctx,
