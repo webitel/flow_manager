@@ -65,27 +65,16 @@ func (r *Router) Request(ctx context.Context, scope *flow.Flow, req model.Applic
 }
 
 func (r *Router) Handle(emailConnection model.Connection) *model.AppError {
-	if conn, ok := emailConnection.(model.EmailLaunchConnection); ok {
-		go r.launch(conn)
-		return nil
-	}
-
 	go r.handle(emailConnection)
 	return nil
 }
 
-// launch starts the Flow of an email-service event and reports it to the worker
-// waiting for the launch; the IMAP path keeps handle.
-func (r *Router) launch(conn model.EmailLaunchConnection) {
-	// Closed or abandoned by the worker already.
-	if conn.Context().Err() != nil {
-		return
-	}
-
-	s, err := r.fm.GetSchemaById(conn.DomainId(), conn.SchemaId())
+// LaunchEmailEvent starts the Flow of an email-service event for the Inbox
+// worker; ctx bounds the schema load. The IMAP path keeps Handle.
+func (r *Router) LaunchEmailEvent(ctx context.Context, conn model.EmailEventConnection) *model.AppError {
+	s, err := r.fm.GetSchemaByIdContext(ctx, conn.DomainId(), conn.SchemaId())
 	if err != nil {
-		conn.ReportLaunch(err)
-		return
+		return err
 	}
 
 	f := flow.New(r, flow.Config{
@@ -97,16 +86,17 @@ func (r *Router) launch(conn model.EmailLaunchConnection) {
 		Conn: conn,
 	})
 
-	if !conn.MarkStarted() {
-		return
+	// A launch cancelled meanwhile must not start the Flow.
+	if ctxErr := ctx.Err(); ctxErr != nil {
+		return model.NewAppError("Email.LaunchEmailEvent", "email.launch.cancelled", nil, ctxErr.Error(), http.StatusGatewayTimeout)
 	}
 
-	// Reported only once the Flow goroutine exists, so accepted never precedes it.
 	go func() {
-		defer conn.FlowEnded()
+		defer conn.Close()
 		flow.Route(conn.Context(), f, r)
 	}()
-	conn.ReportLaunch(nil)
+
+	return nil
 }
 
 func (r *Router) handle(emailConnection model.Connection) {

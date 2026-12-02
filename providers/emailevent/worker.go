@@ -189,43 +189,21 @@ func wakeUpError(err error) *model.AppError {
 	return model.NewAppError("EmailEvents.WakeUp", "email_events.wakeup."+id, nil, err.Error(), code)
 }
 
-// launch hands the connection to the email router and waits for the Flow to
-// start; one handshake timer covers both steps.
+// launch starts the Flow through the email router; flowStartTimeout bounds the
+// schema load.
 func (w *worker) launch(ctx context.Context, conn *Connection) (launchOutcome, *model.AppError) {
-	timer := time.NewTimer(handshakeTimeout)
-	defer timer.Stop()
+	launchCtx, cancel := context.WithTimeout(ctx, flowStartTimeout)
+	defer cancel()
 
-	timeout := model.NewAppError("EmailEvents.Launch", "email_events.launch.timeout", nil,
-		"email router did not start the flow in time", http.StatusGatewayTimeout)
-
-	select {
-	case w.conns <- conn:
-	case <-timer.C:
+	if appErr := w.launcher.LaunchEmailEvent(launchCtx, conn); appErr != nil {
 		conn.Close()
-		return outcomeFailed, timeout
-	case <-ctx.Done():
-		conn.Close()
-		return outcomeStopped, nil
+		if ctx.Err() != nil {
+			return outcomeStopped, nil
+		}
+		return outcomeFailed, appErr
 	}
 
-	select {
-	case appErr := <-conn.LaunchResult():
-		if appErr != nil {
-			conn.Close()
-			return outcomeFailed, appErr
-		}
-		return outcomeStarted, nil
-	case <-timer.C:
-		// The router may have started the Flow just now; then it counts.
-		if !conn.Abandon() {
-			return outcomeStarted, nil
-		}
-		conn.Close()
-		return outcomeFailed, timeout
-	case <-ctx.Done():
-		conn.Close()
-		return outcomeStopped, nil
-	}
+	return outcomeStarted, nil
 }
 
 // accept records a started (or routeless) event, retrying database errors past
@@ -238,7 +216,8 @@ func (w *worker) accept(ctx context.Context, row *model.EmailEvent, conn *Connec
 		if appErr == nil {
 			if result == model.EmailEventOwnershipLost {
 				if conn != nil {
-					conn.Close()
+					// The router uncounts the Flow once flow.Route returns.
+					conn.cancel()
 				}
 				log.Warn("email event lease lost before it was accepted; its flow is cancelled")
 				return false

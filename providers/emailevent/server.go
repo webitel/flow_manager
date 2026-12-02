@@ -18,7 +18,7 @@ import (
 const (
 	pollInterval     = time.Second
 	leaseDuration    = time.Minute
-	handshakeTimeout = 10 * time.Second
+	flowStartTimeout = 10 * time.Second
 	wakeUpTimeout    = 5 * time.Second
 	recoverInterval  = 5 * time.Second
 	// stopTimeout bounds Stop: claimed events and running Flows get this long
@@ -31,8 +31,8 @@ type AttemptWaker interface {
 	EmailWakeUp(ctx context.Context, in *cc.EmailWakeUpRequest) (*cc.EmailWakeUpResponse, error)
 }
 
-// Server consumes email-service events into the Inbox and hands them to the
-// email router as connections; workers start with the first Consume call.
+// Server consumes email-service events into the Inbox and starts their Flows
+// through the email router; workers start with StartWorkers.
 type Server struct {
 	nodeId   string
 	runId    string
@@ -41,7 +41,7 @@ type Server struct {
 	waker    AttemptWaker
 	consumer *consumer
 	log      *wlog.Logger
-	conns    chan model.Connection
+	launcher model.EmailEventLauncher
 
 	// ctx carries claimed events and their Flows; it outlives intake.
 	ctx    context.Context //nolint:containedctx
@@ -55,7 +55,6 @@ type Server struct {
 	mu          sync.Mutex
 	stopped     bool
 	workersOnce sync.Once
-	closeOnce   sync.Once
 	wg          sync.WaitGroup
 }
 
@@ -81,7 +80,6 @@ func NewServer(nodeId string, cfg model.EmailEventsSettings, amqpUrl string, st 
 		waker:    waker,
 		consumer: newConsumer(amqpUrl, nodeId, runId, cfg, st, log, otelLogs),
 		log:      log.With(wlog.String("component", "email_events")),
-		conns:    make(chan model.Connection),
 		ctx:      ctx,
 		cancel:   cancel,
 
@@ -112,7 +110,7 @@ func (s *Server) Cluster(discovery.ServiceDiscovery) *model.AppError {
 }
 
 // Start runs the consumer and the Inbox upkeep; it runs before the email router
-// exists, so workers wait for Consume.
+// exists, so workers wait for StartWorkers.
 func (s *Server) Start() *model.AppError {
 	if !s.spawn(s.consumer.Run, s.recoverLoop, s.cleanupLoop) {
 		return model.NewAppError("EmailEvents.Start", "email_events.start.stopped", nil, "server is stopped", http.StatusInternalServerError)
@@ -121,17 +119,21 @@ func (s *Server) Start() *model.AppError {
 	return nil
 }
 
-// Consume starts the workers once; the caller is the email listener.
+// Consume returns nil: workers start Flows through the launcher.
 func (s *Server) Consume() <-chan model.Connection {
+	return nil
+}
+
+// StartWorkers starts the Inbox workers once the email router exists.
+func (s *Server) StartWorkers(launcher model.EmailEventLauncher) {
 	s.workersOnce.Do(func() {
+		s.launcher = launcher
 		runs := make([]func(context.Context), 0, s.cfg.Workers)
 		for i := range s.cfg.Workers {
 			runs = append(runs, newWorker(s, i).run)
 		}
 		s.spawn(runs...)
 	})
-
-	return s.conns
 }
 
 // Stop ends intake, then gives claimed events and running Flows stopTimeout to
@@ -149,8 +151,7 @@ func (s *Server) Stop() {
 	drained := make(chan struct{})
 	go func() {
 		s.wg.Wait()
-		// Workers, the only senders, have returned; no Flow starts any more.
-		s.closeOnce.Do(func() { close(s.conns) })
+		// No worker is left to start a Flow.
 		s.flows.Wait()
 		close(drained)
 	}()

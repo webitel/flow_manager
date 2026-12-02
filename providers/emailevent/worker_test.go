@@ -50,11 +50,13 @@ func TestWorkerAcceptKeepsStartedFlow(t *testing.T) {
 			w := &worker{Server: &Server{store: st}, log: testLog, minBackoff: time.Millisecond, maxBackoff: time.Millisecond}
 			flowId := int64(1)
 			conn := NewConnection(context.Background(), "flow-1", &InboundMessage{FlowId: &flowId}, testLog)
-			conn.MarkStarted()
+			uncounted := false
+			conn.onClose = func() { uncounted = true }
 
 			w.accept(context.Background(), &model.EmailEvent{EventId: "e"}, conn, testLog)
 
-			if st.calls != len(tt.results) || (conn.Context().Err() != nil) != tt.cancelled {
+			// The Flow stays counted until the router closes it after flow.Route.
+			if st.calls != len(tt.results) || (conn.Context().Err() != nil) != tt.cancelled || uncounted {
 				t.Fatalf("calls %d, flow cancelled %v; want %d, %v", st.calls, conn.Context().Err() != nil, len(tt.results), tt.cancelled)
 			}
 		})

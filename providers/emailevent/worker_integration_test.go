@@ -77,19 +77,15 @@ func TestWorkerRecordsLaunch(t *testing.T) {
 				t.Fatalf("set attempts: %v", err)
 			}
 
-			s := &Server{nodeId: "flow-1", runId: "run", store: st, waker: &fakeWaker{}, log: testLog, conns: make(chan model.Connection), ctx: ctx}
-			w := newWorker(s, 0)
-
-			// A router that answers like EmailRouter.launch.
-			go func() {
-				conn := (<-s.conns).(model.EmailLaunchConnection)
+			// A router that answers like EmailRouter.LaunchEmailEvent.
+			launcher := launcherFunc(func(context.Context, model.EmailEventConnection) *model.AppError {
 				if tt.launchErr != 0 {
-					conn.ReportLaunch(model.NewAppError("test", "test", nil, "launch", tt.launchErr))
-					return
+					return model.NewAppError("test", "test", nil, "launch", tt.launchErr)
 				}
-				conn.MarkStarted()
-				conn.ReportLaunch(nil)
-			}()
+				return nil
+			})
+			s := &Server{nodeId: "flow-1", runId: "run", store: st, waker: &fakeWaker{}, log: testLog, launcher: launcher, ctx: ctx}
+			w := newWorker(s, 0)
 
 			row, appErr := st.Claim(ctx, w.owner, leaseDuration)
 			if appErr != nil || row == nil {
