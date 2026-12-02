@@ -10,8 +10,6 @@ import (
 	"time"
 
 	"github.com/pborman/uuid"
-
-	"github.com/webitel/flow_manager/model"
 )
 
 // Contract of email-service, described in its docs/events.md.
@@ -47,13 +45,28 @@ type Snapshot struct {
 	ContactId         *int64       `json:"contact_id"`
 	ReceivedAt        time.Time    `json:"received_at"`
 	From              []Address    `json:"from"`
+	FromTruncated     bool         `json:"from_truncated"`
 	Sender            []Address    `json:"sender"`
 	ReplyTo           []Address    `json:"reply_to"`
 	To                []Address    `json:"to"`
 	Cc                []Address    `json:"cc"`
 	BodyText          string       `json:"body_text"`
-	Attachments       []model.File `json:"attachments"`
+	Attachments       []Attachment `json:"attachments"`
 	BodyTextTruncated bool         `json:"body_text_truncated"`
+
+	SenderTruncated      bool `json:"sender_truncated"`
+	ReplyToTruncated     bool `json:"reply_to_truncated"`
+	ToTruncated          bool `json:"to_truncated"`
+	CcTruncated          bool `json:"cc_truncated"`
+	AttachmentsTruncated bool `json:"attachments_truncated"`
+}
+
+// Attachment is a stored attachment part; view_name and channel of schema 1 are not read.
+type Attachment struct {
+	Id   int64  `json:"id"`
+	Name string `json:"name"`
+	Size int64  `json:"size"`
+	Mime string `json:"mime"`
 }
 
 type Address struct {

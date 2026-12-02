@@ -39,7 +39,9 @@ in email-service), `message_id`, `from`, `to`, `cc`, `sender` and `reply_to`
 and `wbt_contact_id` (when the contact is known).
 
 New variables: `email_event_id`, `email_profile_id`, `email_thread_id`,
-`email_message_id` and `body_truncated`.
+`email_message_id`, `body_truncated`, and `from_truncated`,
+`sender_truncated`, `reply_to_truncated`, `to_truncated`, `cc_truncated` and
+`attachments_truncated` (`true` when email-service cut the list).
 
 There is no `body_html`. The `reply` application returns an error, and the
 applications that read `cc_email`, such as email properties, do not work with

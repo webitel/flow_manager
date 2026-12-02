@@ -76,10 +76,22 @@ func variables(event *InboundMessage) model.Variables {
 		"email_thread_id":  strconv.FormatInt(event.ThreadId, 10),
 		"email_message_id": strconv.FormatInt(event.MessageId, 10),
 		"body_truncated":   strconv.FormatBool(s.BodyTextTruncated),
+
+		"from_truncated":        strconv.FormatBool(s.FromTruncated),
+		"sender_truncated":      strconv.FormatBool(s.SenderTruncated),
+		"reply_to_truncated":    strconv.FormatBool(s.ReplyToTruncated),
+		"to_truncated":          strconv.FormatBool(s.ToTruncated),
+		"cc_truncated":          strconv.FormatBool(s.CcTruncated),
+		"attachments_truncated": strconv.FormatBool(s.AttachmentsTruncated),
 	}
 
 	if len(s.Attachments) != 0 {
-		if attachments, err := json.Marshal(s.Attachments); err == nil {
+		// The JSON of model.File, as the IMAP path sets it.
+		files := make([]model.File, 0, len(s.Attachments))
+		for _, a := range s.Attachments {
+			files = append(files, model.File{Id: int(a.Id), Name: a.Name, Size: a.Size, MimeType: a.Mime, Channel: model.FileChannelMail})
+		}
+		if attachments, err := json.Marshal(files); err == nil {
 			vars["attachments"] = string(attachments)
 		}
 	}
