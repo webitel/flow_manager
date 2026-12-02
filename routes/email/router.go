@@ -103,7 +103,7 @@ func (r *Router) launch(conn model.EmailLaunchConnection) {
 
 	// Reported only once the Flow goroutine exists, so accepted never precedes it.
 	go func() {
-		defer conn.Close()
+		defer conn.FlowEnded()
 		flow.Route(conn.Context(), f, r)
 	}()
 	conn.ReportLaunch(nil)
