@@ -45,23 +45,6 @@ func TestConnectionVariables(t *testing.T) {
 	}
 }
 
-func TestConnectionLaunchState(t *testing.T) {
-	flowId := int64(1)
-	newConn := func() *Connection {
-		return NewConnection(context.Background(), "flow-1", &InboundMessage{FlowId: &flowId}, testLog)
-	}
-
-	abandoned := newConn()
-	if !abandoned.Abandon() || abandoned.MarkStarted() {
-		t.Error("an abandoned launch must not start")
-	}
-
-	started := newConn()
-	if !started.MarkStarted() || started.Abandon() {
-		t.Error("a started launch must not be abandoned")
-	}
-}
-
 func TestConnectionMissingVariable(t *testing.T) {
 	flowId := int64(1)
 	conn := NewConnection(context.Background(), "flow-1", &InboundMessage{FlowId: &flowId}, testLog)

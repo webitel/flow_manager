@@ -11,6 +11,13 @@ import (
 	"github.com/webitel/flow_manager/store"
 )
 
+// launcherFunc stands in for the email router.
+type launcherFunc func(ctx context.Context, conn model.EmailEventConnection) *model.AppError
+
+func (f launcherFunc) LaunchEmailEvent(ctx context.Context, conn model.EmailEventConnection) *model.AppError {
+	return f(ctx, conn)
+}
+
 func newTestServer(t *testing.T, st store.EmailEventStore, timeout time.Duration) *Server {
 	t.Helper()
 
@@ -47,13 +54,12 @@ func TestServerStopWaitsForFlows(t *testing.T) {
 			conn := NewConnection(s.ctx, "flow-1", &InboundMessage{FlowId: &flowId}, testLog)
 			s.flows.Add(1)
 			conn.onClose = s.flows.Done
-			conn.MarkStarted()
 
 			var cancelled atomic.Bool
 			done := make(chan struct{})
 			go func() {
 				defer close(done)
-				defer conn.FlowEnded()
+				defer conn.Close()
 				select {
 				case <-time.After(tt.flowTime):
 				case <-conn.Context().Done():
@@ -62,7 +68,7 @@ func TestServerStopWaitsForFlows(t *testing.T) {
 				}
 			}()
 			if tt.leaseLost {
-				conn.Close()
+				conn.cancel() // as the worker does
 			}
 
 			start := time.Now()
@@ -124,18 +130,14 @@ func TestServerStopFinishesClaimedEvent(t *testing.T) {
 		accepting: make(chan struct{}), release: make(chan struct{})}
 	s := newTestServer(t, st, 2*time.Second)
 
-	// The router: start the Flow, end it once accepted is recorded.
-	go func() {
-		c, ok := <-s.Consume()
-		if !ok {
-			return
-		}
-		conn := c.(*Connection)
-		conn.MarkStarted()
-		conn.ReportLaunch(nil)
-		<-st.release
-		conn.FlowEnded()
-	}()
+	// The router: the Flow ends once accepted is recorded.
+	s.StartWorkers(launcherFunc(func(_ context.Context, conn model.EmailEventConnection) *model.AppError {
+		go func() {
+			<-st.release
+			conn.Close()
+		}()
+		return nil
+	}))
 
 	<-st.accepting
 	stopped := make(chan struct{})
