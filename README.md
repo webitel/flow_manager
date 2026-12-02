@@ -65,7 +65,10 @@ On success the Flow gets `cc_attempt_id` and `cc_queue_id` (the queue of the
 attempt, which may differ from the requested one); an attempt of a repeated
 event or an already queued Thread may already be assigned to an agent.
 `call_center` being unavailable is retried up to 5 times within 25 seconds; any
-other error, and the IMAP path, fail the application.
+other error, and the IMAP path, fail the application. A failed join sets
+`cc_join_error` to its ID, such as `email.join_queue.queue_disabled` or
+`email.join_queue.queue_type` for a disabled queue or a queue of another type;
+a successful join clears it.
 
 ### Operations
 

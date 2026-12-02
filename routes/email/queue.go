@@ -165,6 +165,12 @@ func joinError(err error) *model.AppError {
 		id, code = "queue_not_found", http.StatusNotFound
 	case codes.FailedPrecondition:
 		id, code = "queue_precondition", http.StatusPreconditionFailed
+		switch model.EmailJoinErrorId(status.Convert(err).Message()) {
+		case model.EmailJoinQueueType:
+			id = "queue_type"
+		case model.EmailJoinQueueDisabled:
+			id = "queue_disabled"
+		}
 	case codes.AlreadyExists:
 		id, code = "event_conflict", http.StatusConflict
 	case codes.Unavailable, codes.DeadlineExceeded:
