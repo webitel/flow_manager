@@ -11,7 +11,7 @@ import (
 	"github.com/webitel/engine/pkg/presign"
 	"github.com/webitel/engine/pkg/wbt"
 	"github.com/webitel/webitel-go-kit/infra/httpproxy"
-	otelsdk "github.com/webitel/webitel-go-kit/otel/sdk"
+	otelsdk "github.com/webitel/webitel-go-kit/infra/otel/sdk"
 	"github.com/webitel/wlog"
 
 	"github.com/webitel/flow_manager/app/bots_client"
@@ -36,12 +36,12 @@ import (
 
 	_ "github.com/mbobakov/grpc-consul-resolver"
 	// -------------------- plugin(s) -------------------- //
-	_ "github.com/webitel/webitel-go-kit/otel/sdk/log/otlp"
-	_ "github.com/webitel/webitel-go-kit/otel/sdk/log/stdout"
-	_ "github.com/webitel/webitel-go-kit/otel/sdk/metric/otlp"
-	_ "github.com/webitel/webitel-go-kit/otel/sdk/metric/stdout"
-	_ "github.com/webitel/webitel-go-kit/otel/sdk/trace/otlp"
-	_ "github.com/webitel/webitel-go-kit/otel/sdk/trace/stdout"
+	_ "github.com/webitel/webitel-go-kit/infra/otel/sdk/log/otlp"
+	_ "github.com/webitel/webitel-go-kit/infra/otel/sdk/log/stdout"
+	_ "github.com/webitel/webitel-go-kit/infra/otel/sdk/metric/otlp"
+	_ "github.com/webitel/webitel-go-kit/infra/otel/sdk/metric/stdout"
+	_ "github.com/webitel/webitel-go-kit/infra/otel/sdk/trace/otlp"
+	_ "github.com/webitel/webitel-go-kit/infra/otel/sdk/trace/stdout"
 )
 
 type FlowManager struct {
@@ -243,7 +243,7 @@ func NewFlowManager() (outApp *FlowManager, outErr error) {
 	})
 	fm.mailServer = email.New(fm.storage, fm.Store.Email(), fm.Config().DebugImap)
 	if config.EmailEvents.Enabled {
-		srv, err := emailevent.NewServer(fm.id, config.EmailEvents, config.MQSettings.Url, fm.Store.EmailEvent(), fm, fm.log)
+		srv, err := emailevent.NewServer(fm.id, config.EmailEvents, config.MQSettings.Url, fm.Store.EmailEvent(), fm, fm.log, config.Log.Otel)
 		if err != nil {
 			return nil, err
 		}
