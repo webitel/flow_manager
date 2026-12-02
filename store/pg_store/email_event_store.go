@@ -96,33 +96,36 @@ returning e.event_id, e.domain_id, e.event_type, e.schema_version, e.thread_id, 
 }
 
 func (s *SqlEmailEventStore) MarkAccepted(ctx context.Context, owner, eventId string) (model.EmailEventAcceptResult, *model.AppError) {
-	var (
-		applied int
-		state   sql.NullString
-	)
+	const where = "SqlEmailEventStore.MarkAccepted"
+	db := s.GetMaster().WithContext(ctx)
+	res, err := db.Exec(`update flow.email_event
+set state = 'accepted', accepted_at = now(), accepted_by = $2, locked_by = null,
+    locked_until = null, last_error = null, updated_at = now()
+where event_id = $1 and state = 'processing' and locked_by = $2`,
+		eventId, owner)
 
-	// Both parts read one snapshot: a row this update missed shows why.
-	err := s.GetMaster().WithContext(ctx).QueryRow(`with upd as (
-    update flow.email_event
-    set state = 'accepted', accepted_at = now(), locked_by = null, locked_until = null,
-        last_error = null, updated_at = now()
-    where event_id = $1 and state = 'processing' and locked_by = $2
-    returning 1
-)
-select (select count(*) from upd), (select state from flow.email_event where event_id = $1)`,
-		eventId, owner).Scan(&applied, &state)
-	if err != nil {
-		return 0, emailEventError("SqlEmailEventStore.MarkAccepted", err)
+	affected, appErr := emailEventAffected(where, res, err)
+	if appErr != nil {
+		return 0, appErr
 	}
-
-	switch {
-	case applied == 1:
+	if affected == 1 {
 		return model.EmailEventApplied, nil
-	case state.String == string(model.EmailEventAccepted):
-		return model.EmailEventAlreadyAccepted, nil
-	default:
-		return model.EmailEventOwnershipLost, nil
 	}
+
+	// Read a fresh snapshot in case a previous accept committed during the update.
+	var alreadyAccepted bool
+	err = db.QueryRow(`select exists (
+    select 1 from flow.email_event
+    where event_id = $1 and state = 'accepted' and accepted_by = $2
+)`, eventId, owner).Scan(&alreadyAccepted)
+	if err != nil {
+		return 0, emailEventError(where, err)
+	}
+	if alreadyAccepted {
+		return model.EmailEventAlreadyAccepted, nil
+	}
+
+	return model.EmailEventOwnershipLost, nil
 }
 
 func (s *SqlEmailEventStore) Release(ctx context.Context, owner, eventId, reason string, next time.Time) (bool, *model.AppError) {

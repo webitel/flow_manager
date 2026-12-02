@@ -39,11 +39,11 @@ type EmailEventAcceptResult int
 const (
 	// EmailEventApplied means this call accepted the row.
 	EmailEventApplied EmailEventAcceptResult = iota + 1
-	// EmailEventAlreadyAccepted means the row was accepted before, e.g. by a commit
-	// whose reply was lost.
+	// EmailEventAlreadyAccepted means this worker already accepted the row, e.g.
+	// in a commit whose reply was lost.
 	EmailEventAlreadyAccepted
-	// EmailEventOwnershipLost means the row is held by another worker, back in
-	// another state or gone.
+	// EmailEventOwnershipLost means the caller could not accept the row and has
+	// no record of having accepted it before.
 	EmailEventOwnershipLost
 )
 
