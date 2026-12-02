@@ -234,6 +234,9 @@ func storedFlowRequest(ctx context.Context, routes routeStore, queues emailQueue
 			if queueId, appErr = queues.FindQueueByName(conn.DomainId(), argv.Queue.Name); appErr != nil {
 				return nil, appErr
 			}
+			if queueId == 0 {
+				return nil, queueNotFoundError(argv.Queue.Name)
+			}
 		}
 		switch {
 		case queueId <= 0:

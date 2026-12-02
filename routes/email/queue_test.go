@@ -423,7 +423,7 @@ func TestStoredFlowRequest(t *testing.T) {
 		{"joining, same queue by name", joining, byName, true, 1, ""},
 		{"joining, another queue by name", route(model.EmailRouteJoining, model.EmailRouteSourceFlow, &model.EmailRouteIntent{QueueId: other}), byName, false, 1, "email_route.queue_conflict"},
 		{"joining, another queue id", joining, otherId, false, 0, "email_route.queue_conflict"},
-		{"joining, queue name not found", joining, unknown, false, 1, "email.join_queue.valid.queue"},
+		{"joining, queue name not found", joining, unknown, false, 1, "email.join_queue.queue_not_found"},
 		{"routed by the Flow, another queue", routed, byName, true, 0, ""},
 		{"routed by the Flow, unknown name", routed, unknown, true, 0, ""},
 		{"routed by the Flow, no queue", routed, args(0, "", nil), false, 0, "email.join_queue.valid.queue"},
