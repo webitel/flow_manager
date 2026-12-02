@@ -20,6 +20,7 @@ const (
 	retryInitialInterval = time.Second
 	retryMaxInterval     = 30 * time.Second
 	shutdownTimeout      = 10 * time.Second
+	redeclareInterval    = 30 * time.Second
 )
 
 // inboxWriter is the part of the Inbox store the consumer needs.
@@ -77,7 +78,6 @@ func (c *consumer) Run(ctx context.Context) {
 		rabbitmq.WithConsumerPrefetch(c.cfg.Prefetch),
 		rabbitmq.WithConsumerProcessingTimeout(0),
 		rabbitmq.WithConsumerRedeliverOnCancel(true),
-		rabbitmq.WithConsumerReconnectDelay(c.maxBackoff),
 	)
 	if err != nil {
 		c.log.Error("email events consumer config", wlog.Err(err))
@@ -114,7 +114,20 @@ func (c *consumer) Run(ctx context.Context) {
 	}
 	c.log.Info("email events consumer started", wlog.String("queue", InboundQueue), wlog.String("consumer_tag", c.tag))
 
-	<-ctx.Done()
+	// go-kit restores the topology only after a reconnect, so a queue deleted on
+	// a live connection is declared again here.
+	ticker := time.NewTicker(redeclareInterval)
+	defer ticker.Stop()
+	for ctx.Err() == nil {
+		select {
+		case <-ctx.Done():
+		case <-ticker.C:
+			if err := declare(ctx, conn, queue); err != nil && ctx.Err() == nil {
+				c.log.Warn("email events topology not declared", wlog.Err(err))
+			}
+		}
+	}
+
 	// Handlers are cancelled with ctx, so in-flight deliveries end quickly.
 	stopCtx, cancel := context.WithTimeout(context.Background(), shutdownTimeout)
 	defer cancel()
