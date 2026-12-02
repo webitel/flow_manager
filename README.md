@@ -21,7 +21,6 @@ table is created by the `call_center` migration `26.dev/email_service_inbox.sql`
 |---|---|---|---|
 | `email_events` | `EMAIL_EVENTS` | `false` | Enable the server |
 | `email_events_prefetch` | `EMAIL_EVENTS_PREFETCH` | `20` | Unacknowledged deliveries per consumer, at most 65535 |
-| `email_events_delivery_limit` | `EMAIL_EVENTS_DELIVERY_LIMIT` | `20` | Deliveries before an event goes to the dead letter queue |
 | `email_events_workers` | `EMAIL_EVENTS_WORKERS` | `4` | Inbox workers per instance |
 | `email_events_retention` | `EMAIL_EVENTS_RETENTION` | `720h` | Retention from acceptance for `accepted` and from last update for `failed` |
 | `email_events_cleanup_interval` | `EMAIL_EVENTS_CLEANUP_INTERVAL` | `1h` | Interval between Inbox cleanups |
@@ -185,8 +184,9 @@ Acceptance clears `payload` and retains the row for deduplication. Apply the
 `call_center` migration `26.dev/email_service_inbox.sql` before updating
 `flow_manager`.
 
-Events that could not be stored at all are in the `flow.email.inbound.dlq`
-queue. A lease of a stopped worker expires after a minute, and another worker
+Events that could not be stored at all, or delivered 20 times, are in the
+`flow.email.inbound.dlq` queue. A `delivery-limit` policy can lower the limit,
+since RabbitMQ applies the smaller value, but not raise it. A lease of a stopped worker expires after a minute, and another worker
 takes the event over.
 
 Each event carries the whole email, so limit the dead letter queue with a

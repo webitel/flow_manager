@@ -21,7 +21,7 @@ func (f launcherFunc) LaunchEmailEvent(ctx context.Context, conn model.EmailEven
 func newTestServer(t *testing.T, st store.EmailEventStore, timeout time.Duration) *Server {
 	t.Helper()
 
-	cfg := model.EmailEventsSettings{Prefetch: 1, DeliveryLimit: 1, Workers: 1,
+	cfg := model.EmailEventsSettings{Prefetch: 1, Workers: 1,
 		Retention: time.Hour, CleanupInterval: time.Hour, CleanupBatch: 1}
 	s, err := NewServer("flow-1", cfg, "amqp://localhost", st, testLog, false)
 	if err != nil {
