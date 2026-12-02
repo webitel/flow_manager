@@ -65,9 +65,18 @@ func (r *Router) joinQueue(ctx context.Context, scope *flow.Flow, conn model.Ema
 		if queueId, err = r.fm.FindQueueByName(event.DomainId(), argv.Queue.Name); err != nil {
 			return nil, err
 		}
+		if queueId == 0 {
+			return nil, queueNotFoundError(argv.Queue.Name)
+		}
 	}
 
 	return joinEmailQueue(ctx, r.fm, event, queueId, defaultJoinRetry)
+}
+
+// queueNotFoundError reports a queue name with no queue; FindQueueByName returns 0 for it.
+func queueNotFoundError(name string) *model.AppError {
+	return model.NewAppError("Email.JoinQueue", "email.join_queue.queue_not_found", nil,
+		"queue "+name+" not found", http.StatusNotFound)
 }
 
 // setJoinError keeps the stable ID of a failed join for the schema to branch on;
