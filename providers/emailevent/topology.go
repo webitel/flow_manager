@@ -1,9 +1,10 @@
 package emailevent
 
 import (
+	"context"
 	"fmt"
 
-	amqp "github.com/rabbitmq/amqp091-go"
+	"github.com/webitel/webitel-go-kit/infra/pubsub/rabbitmq"
 )
 
 // Topology of email-service events; every object is durable and its parameters
@@ -14,44 +15,49 @@ const (
 	DeadLetterExchange      = "email.events.dlx"
 	InboundDeadLetterQueue  = "flow.email.inbound.dlq"
 	HeaderEventId           = "x-event-id"
-	exchangeTypeTopic       = "topic"
-	exchangeTypeFanout      = "fanout"
-	queueTypeQuorum         = "quorum"
 	deadLetterAnyRoutingKey = ""
 )
 
-// declare creates the topology; deliveryLimit moves an event that keeps coming
-// back unacknowledged to the dead letter queue.
-func declare(ch *amqp.Channel, deliveryLimit int) error {
-	for _, exchange := range []struct{ name, kind string }{
-		{Exchange, exchangeTypeTopic},
-		{DeadLetterExchange, exchangeTypeFanout},
-	} {
-		if err := ch.ExchangeDeclare(exchange.name, exchange.kind, true, false, false, false, nil); err != nil {
-			return fmt.Errorf("declare exchange %s: %w", exchange.name, err)
-		}
+// inboundQueue is the consumed queue; deliveryLimit moves an event that keeps
+// coming back unacknowledged to the dead letter queue.
+func inboundQueue(deliveryLimit int) (*rabbitmq.QueueConfig, error) {
+	return rabbitmq.NewQueueConfig(InboundQueue,
+		rabbitmq.WithQueueTypeQuorum(),
+		rabbitmq.WithQueueArgument("x-dead-letter-exchange", DeadLetterExchange),
+		rabbitmq.WithQueueArgument("x-delivery-limit", deliveryLimit),
+	)
+}
+
+// declare creates the topology; the connection replays it after a reconnect,
+// but only once it succeeded, so callers retry a failure.
+func declare(ctx context.Context, conn *rabbitmq.Connection, inbound *rabbitmq.QueueConfig) error {
+	exchange, err := rabbitmq.NewExchangeConfig(Exchange, rabbitmq.ExchangeTypeTopic)
+	if err != nil {
+		return err
+	}
+	deadLetter, err := rabbitmq.NewExchangeConfig(DeadLetterExchange, rabbitmq.ExchangeTypeFanout)
+	if err != nil {
+		return err
+	}
+	deadLetterQueue, err := rabbitmq.NewQueueConfig(InboundDeadLetterQueue, rabbitmq.WithQueueTypeQuorum())
+	if err != nil {
+		return err
 	}
 
-	queues := []struct {
-		name, exchange, key string
-		args                amqp.Table
-	}{
-		{InboundQueue, Exchange, InboundMessageRoutingKey, amqp.Table{
-			"x-queue-type":           queueTypeQuorum,
-			"x-dead-letter-exchange": DeadLetterExchange,
-			"x-delivery-limit":       deliveryLimit,
-		}},
-		{InboundDeadLetterQueue, DeadLetterExchange, deadLetterAnyRoutingKey, amqp.Table{
-			"x-queue-type": queueTypeQuorum,
-		}},
+	for _, e := range []*rabbitmq.ExchangeConfig{exchange, deadLetter} {
+		if err := conn.DeclareExchange(ctx, e); err != nil {
+			return fmt.Errorf("declare exchange %s: %w", e.Name, err)
+		}
 	}
-	for _, q := range queues {
-		if _, err := ch.QueueDeclare(q.name, true, false, false, false, q.args); err != nil {
-			return fmt.Errorf("declare queue %s: %w", q.name, err)
-		}
-		if err := ch.QueueBind(q.name, q.key, q.exchange, false, nil); err != nil {
-			return fmt.Errorf("bind queue %s: %w", q.name, err)
-		}
+	if err := conn.DeclareQueue(ctx, inbound, exchange, InboundMessageRoutingKey); err != nil {
+		return fmt.Errorf("declare queue %s: %w", inbound.Name, err)
+	}
+	if err := conn.DeclareQueue(ctx, deadLetterQueue, nil, ""); err != nil {
+		return fmt.Errorf("declare queue %s: %w", deadLetterQueue.Name, err)
+	}
+	// DeclareQueue skips an empty routing key, which the fanout binding uses.
+	if err := conn.BindQueue(deadLetterQueue.Name, deadLetterAnyRoutingKey, deadLetter.Name, false, nil); err != nil {
+		return fmt.Errorf("bind queue %s: %w", deadLetterQueue.Name, err)
 	}
 
 	return nil

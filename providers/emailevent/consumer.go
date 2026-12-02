@@ -2,13 +2,15 @@ package emailevent
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"net/http"
 	"time"
 
 	amqp "github.com/rabbitmq/amqp091-go"
+	"go.opentelemetry.io/otel/trace"
 
+	"github.com/webitel/webitel-go-kit/infra/pubsub/rabbitmq"
+	"github.com/webitel/webitel-go-kit/pkg/logging"
 	"github.com/webitel/wlog"
 
 	"github.com/webitel/flow_manager/model"
@@ -17,6 +19,7 @@ import (
 const (
 	retryInitialInterval = time.Second
 	retryMaxInterval     = 30 * time.Second
+	shutdownTimeout      = 10 * time.Second
 )
 
 // inboxWriter is the part of the Inbox store the consumer needs.
@@ -27,117 +30,101 @@ type inboxWriter interface {
 // consumer moves events from RabbitMQ to the Inbox; a delivery is acknowledged
 // only after its row is committed.
 type consumer struct {
-	url           string
-	name          string
-	tag           string
-	prefetch      int
-	deliveryLimit int
-	inbox         inboxWriter
-	log           *wlog.Logger
-	minBackoff    time.Duration
-	maxBackoff    time.Duration
+	url        string
+	tag        string
+	cfg        model.EmailEventsSettings
+	inbox      inboxWriter
+	log        *wlog.Logger
+	kitLog     *logging.Logger
+	minBackoff time.Duration
+	maxBackoff time.Duration
 }
 
-func newConsumer(url, nodeId, runId string, cfg model.EmailEventsSettings, inbox inboxWriter, log *wlog.Logger) *consumer {
+func newConsumer(url, nodeId, runId string, cfg model.EmailEventsSettings, inbox inboxWriter, log *wlog.Logger, otelLogs bool) *consumer {
+	// go-kit logs only through OpenTelemetry, which is configured with it.
+	kitLog := logging.Bootstrap()
+	if otelLogs {
+		kitLog = logging.New()
+	}
+
 	return &consumer{
-		url:           url,
-		name:          "flow_manager email events " + nodeId,
-		tag:           nodeId + "/" + runId,
-		prefetch:      cfg.Prefetch,
-		deliveryLimit: cfg.DeliveryLimit,
-		inbox:         inbox,
-		log:           log.With(wlog.String("component", "email_events_consumer")),
-		minBackoff:    retryInitialInterval,
-		maxBackoff:    retryMaxInterval,
+		url:        url,
+		tag:        nodeId + "/" + runId,
+		cfg:        cfg,
+		inbox:      inbox,
+		log:        log.With(wlog.String("component", "email_events_consumer")),
+		kitLog:     kitLog,
+		minBackoff: retryInitialInterval,
+		maxBackoff: retryMaxInterval,
 	}
 }
 
-// Run reconnects until ctx is done; an unavailable broker never fails it.
+// Run consumes until ctx is done; an unavailable broker never fails it.
 func (c *consumer) Run(ctx context.Context) {
-	var backoff time.Duration
+	defer c.log.Info("email events consumer stopped")
 
-	for ctx.Err() == nil {
-		consumed, err := c.generation(ctx)
-		if ctx.Err() != nil {
-			break
-		}
-		if consumed {
-			backoff = 0
-		}
-
-		backoff = c.next(backoff)
-		c.log.Warn("email events consumer paused", wlog.Duration("retry_in", backoff), wlog.Err(err))
-		sleep(ctx, backoff)
+	queue, err := inboundQueue(c.cfg.DeliveryLimit)
+	if err != nil {
+		c.log.Error("email events queue config", wlog.Err(err))
+		return
+	}
+	connCfg, err := rabbitmq.NewConfig(c.url, rabbitmq.WithLazyConnect(true))
+	if err != nil {
+		c.log.Error("email events broker config", wlog.Err(err))
+		return
+	}
+	consumerCfg, err := rabbitmq.NewConsumerConfig(c.tag,
+		rabbitmq.WithConsumerPrefetch(c.cfg.Prefetch),
+		rabbitmq.WithConsumerProcessingTimeout(0),
+		rabbitmq.WithConsumerRedeliverOnCancel(true),
+		rabbitmq.WithConsumerReconnectDelay(c.maxBackoff),
+	)
+	if err != nil {
+		c.log.Error("email events consumer config", wlog.Err(err))
+		return
 	}
 
-	c.log.Info("email events consumer stopped")
-}
-
-// generation serves one connection and channel; consumed reports it reached
-// Consume. Unacknowledged deliveries return to the queue when it closes.
-func (c *consumer) generation(ctx context.Context) (consumed bool, err error) {
-	props := amqp.NewConnectionProperties()
-	props.SetClientConnectionName(c.name)
-
-	conn, err := amqp.DialConfig(c.url, amqp.Config{Locale: "en_US", Properties: props})
+	conn, err := rabbitmq.NewConnection(connCfg, c.kitLog)
 	if err != nil {
-		return false, fmt.Errorf("connect: %w", err)
+		c.log.Error("email events broker connection", wlog.Err(err))
+		return
 	}
 	defer conn.Close()
 
-	ch, err := conn.Channel()
-	if err != nil {
-		return false, fmt.Errorf("open channel: %w", err)
-	}
-	defer ch.Close()
-
-	if err := ch.Qos(c.prefetch, 0, false); err != nil {
-		return false, fmt.Errorf("set prefetch: %w", err)
-	}
-	if err := declare(ch, c.deliveryLimit); err != nil {
-		return false, err
-	}
-
-	deliveries, err := ch.Consume(InboundQueue, c.tag, false, false, false, false, nil)
-	if err != nil {
-		return false, fmt.Errorf("consume: %w", err)
-	}
-
-	// Cancelled first among the defers, so a retrying insert stops before Close.
-	genCtx, cancel := context.WithCancelCause(ctx)
-	defer cancel(nil)
-
-	connClosed := conn.NotifyClose(make(chan *amqp.Error, 1))
-	chClosed := ch.NotifyClose(make(chan *amqp.Error, 1))
-	go func() {
-		select {
-		case e := <-connClosed:
-			cancel(fmt.Errorf("connection closed: %v", e))
-		case e := <-chClosed:
-			cancel(fmt.Errorf("channel closed: %v", e))
-		case <-genCtx.Done():
+	var backoff time.Duration
+	for {
+		err := declare(ctx, conn, queue)
+		if err == nil {
+			break
 		}
-	}()
+		if ctx.Err() != nil {
+			return
+		}
+		backoff = c.next(backoff)
+		c.log.Warn("email events topology not declared", wlog.Duration("retry_in", backoff), wlog.Err(err))
+		if !sleep(ctx, backoff) {
+			return
+		}
+	}
 
+	mc := rabbitmq.NewConsumer(conn, queue, consumerCfg, c.handle, c.kitLog)
+	if err := mc.Start(ctx); err != nil {
+		c.log.Error("email events consumer start", wlog.Err(err))
+		return
+	}
 	c.log.Info("email events consumer started", wlog.String("queue", InboundQueue), wlog.String("consumer_tag", c.tag))
 
-	for {
-		select {
-		case <-genCtx.Done():
-			return true, context.Cause(genCtx)
-		case d, ok := <-deliveries:
-			if !ok {
-				return true, errors.New("deliveries closed")
-			}
-			if err := c.handle(genCtx, d); err != nil {
-				return true, err
-			}
-		}
+	<-ctx.Done()
+	// Handlers are cancelled with ctx, so in-flight deliveries end quickly.
+	stopCtx, cancel := context.WithTimeout(context.Background(), shutdownTimeout)
+	defer cancel()
+	if err := mc.Shutdown(stopCtx); err != nil {
+		c.log.Warn("email events consumer shutdown", wlog.Err(err))
 	}
 }
 
-// handle settles one delivery; an error ends the generation. A cancelled ctx
-// leaves the delivery unsettled for redelivery.
+// handle stores one delivery: nil acknowledges it, rabbitmq.ErrReject sends it
+// to the dead letter queue, and a cancelled ctx leaves it for redelivery.
 func (c *consumer) handle(ctx context.Context, d amqp.Delivery) error {
 	headerId := headerString(d.Headers[HeaderEventId])
 	log := c.log.With(wlog.String("email_event_id", headerId))
@@ -160,12 +147,16 @@ func (c *consumer) handle(ctx context.Context, d amqp.Delivery) error {
 		FlowId:        event.FlowId,
 		Payload:       d.Body,
 	}
-	log = c.log.With(
+	fields := []wlog.Field{
 		wlog.String("email_event_id", event.EventId),
 		wlog.Int64("domain_id", event.DomainId),
 		wlog.Int64("email_thread_id", event.ThreadId),
 		wlog.Int64("email_message_id", event.MessageId),
-	)
+	}
+	if sc := trace.SpanContextFromContext(ctx); sc.HasTraceID() {
+		fields = append(fields, wlog.String("trace_id", sc.TraceID().String()))
+	}
+	log = c.log.With(fields...)
 
 	var backoff time.Duration
 	for {
@@ -177,35 +168,28 @@ func (c *consumer) handle(ctx context.Context, d amqp.Delivery) error {
 			} else {
 				log.Debug("email event already in the inbox")
 			}
-			if err := d.Ack(false); err != nil {
-				return fmt.Errorf("ack: %w", err)
-			}
 
 			return nil
 		case appErr.StatusCode == http.StatusBadRequest:
 			return c.reject(d, log, "invalid_data", appErr)
 		case ctx.Err() != nil:
-			return nil
+			return ctx.Err()
 		}
 
 		backoff = c.next(backoff)
 		log.Warn("email event inbox write failed", wlog.Duration("retry_in", backoff), wlog.Err(appErr))
 		if !sleep(ctx, backoff) {
-			return nil
+			return ctx.Err()
 		}
 	}
 }
 
-// reject sends a delivery that no retry can store to the dead letter queue.
+// reject marks a delivery that no retry can store for the dead letter queue.
 func (c *consumer) reject(d amqp.Delivery, log *wlog.Logger, category string, reason error) error {
 	log.Warn("email event sent to the dead letter queue",
 		wlog.String("category", category), wlog.String("routing_key", d.RoutingKey), wlog.Err(reason))
 
-	if err := d.Nack(false, false); err != nil {
-		return fmt.Errorf("nack: %w", err)
-	}
-
-	return nil
+	return fmt.Errorf("%w: %s: %w", rabbitmq.ErrReject, category, reason)
 }
 
 func (c *consumer) next(backoff time.Duration) time.Duration {
