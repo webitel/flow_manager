@@ -122,3 +122,22 @@ type EmailRouteResult struct {
 	Reason    string
 	LastError string
 }
+
+// Error ids of call_center EmailJoinToQueue for a queue that cannot take emails.
+const (
+	EmailJoinQueueType     = "store.sql_member.email_join.queue_type"
+	EmailJoinQueueDisabled = "store.sql_member.email_join.queue_disabled"
+)
+
+// EmailJoinErrorId reads the error id from a call_center status message: the id of its
+// AppError JSON, or the message itself when it is a bare id.
+func EmailJoinErrorId(message string) string {
+	var appErr struct {
+		Id string `json:"id"`
+	}
+	if json.Unmarshal([]byte(message), &appErr) == nil {
+		return appErr.Id
+	}
+
+	return message
+}
