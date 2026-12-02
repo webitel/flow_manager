@@ -50,9 +50,12 @@ in email-service), `message_id`, `from`, `to`, `cc`, `sender` and `reply_to`
 and `wbt_contact_id` (when the contact is known).
 
 New variables: `email_event_id`, `email_profile_id`, `email_thread_id`,
-`email_message_id` and `body_truncated`. `cc_wakeup_result` is the result of
-waking the Thread up, and `cc_fallback_queue_id` the queue the email joins
-when the Flow chooses none; it is empty when there is no such queue.
+`email_message_id`, `body_truncated`, and `from_truncated`,
+`sender_truncated`, `reply_to_truncated`, `to_truncated`, `cc_truncated` and
+`attachments_truncated` (`true` when email-service cut the list).
+`cc_wakeup_result` is the result of waking the Thread up, and
+`cc_fallback_queue_id` the queue the email joins when the Flow chooses none; it
+is empty when there is no such queue.
 An undefined variable in these event Flows expands to `""`, not `"<nil>"`.
 
 There is no `body_html`. The `reply` application returns an error, and the
