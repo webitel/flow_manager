@@ -126,6 +126,8 @@ type EmailLaunchConnection interface {
 	MarkStarted() bool
 	// ReportLaunch tells the source the Flow started (nil) or could not start.
 	ReportLaunch(err *AppError)
+	// FlowEnded is called once the started Flow has returned.
+	FlowEnded()
 }
 
 type ReplyEmail struct {
