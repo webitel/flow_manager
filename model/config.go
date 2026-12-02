@@ -104,7 +104,6 @@ type MQSettings struct {
 type EmailEventsSettings struct {
 	Enabled         bool          `json:"enabled" flag:"email_events|false|Consume email-service events and start Flows from them" env:"EMAIL_EVENTS"`
 	Prefetch        int           `json:"prefetch" flag:"email_events_prefetch|20|Unacknowledged email events per consumer" env:"EMAIL_EVENTS_PREFETCH"`
-	DeliveryLimit   int           `json:"delivery_limit" flag:"email_events_delivery_limit|20|Deliveries of an email event before it goes to the DLQ" env:"EMAIL_EVENTS_DELIVERY_LIMIT"`
 	Workers         int           `json:"workers" flag:"email_events_workers|4|Inbox workers starting Flows from email events" env:"EMAIL_EVENTS_WORKERS"`
 	Retention       time.Duration `json:"retention" flag:"email_events_retention|720h|How long accepted and failed Inbox events are kept" env:"EMAIL_EVENTS_RETENTION"`
 	CleanupInterval time.Duration `json:"cleanup_interval" flag:"email_events_cleanup_interval|1h|Interval between Inbox cleanups" env:"EMAIL_EVENTS_CLEANUP_INTERVAL"`
@@ -127,7 +126,6 @@ func (s EmailEventsSettings) Validate() error {
 	}
 
 	positive("email_events_prefetch", int64(s.Prefetch))
-	positive("email_events_delivery_limit", int64(s.DeliveryLimit))
 	positive("email_events_workers", int64(s.Workers))
 	positive("email_events_retention", int64(s.Retention))
 	positive("email_events_cleanup_interval", int64(s.CleanupInterval))
