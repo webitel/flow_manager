@@ -217,8 +217,8 @@ func (s *Server) cleanupLoop(ctx context.Context) {
 
 // cleanup deletes in batches, so one statement never holds many row locks.
 func (s *Server) cleanup(ctx context.Context) {
-	s.cleanupBefore(ctx, s.cfg.Retention, model.EmailEventAccepted, s.store.DeleteAcceptedBefore)
-	s.cleanupBefore(ctx, s.cfg.Retention, model.EmailEventFailed, s.store.DeleteFailedBefore)
+	s.cleanupBefore(ctx, s.cfg.Retention, model.EmailEventStateAccepted, s.store.DeleteAcceptedBefore)
+	s.cleanupBefore(ctx, s.cfg.Retention, model.EmailEventStateFailed, s.store.DeleteFailedBefore)
 }
 
 func (s *Server) cleanupBefore(ctx context.Context, age time.Duration, state model.EmailEventState,
