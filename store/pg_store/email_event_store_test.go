@@ -5,6 +5,8 @@ package sqlstore
 import (
 	"context"
 	"database/sql"
+	"fmt"
+	"net/url"
 	"os"
 	"path/filepath"
 	"testing"
@@ -24,8 +26,46 @@ type masterOnly struct {
 
 func (s masterOnly) GetMaster() *gorp.DbMap { return s.db }
 
-// emailEventStore applies the call_center migrations to the database of
-// FLOW_TEST_POSTGRES_DSN and empties the Inbox.
+// tempDatabase creates a database for the test and drops it afterwards; the
+// database of dsn stays untouched.
+func tempDatabase(t *testing.T, dsn string) *sql.DB {
+	t.Helper()
+
+	admin, err := sql.Open("postgres", dsn)
+	if err != nil {
+		t.Fatalf("open database: %v", err)
+	}
+	t.Cleanup(func() { _ = admin.Close() })
+	name := fmt.Sprintf("flow_test_%d", time.Now().UnixNano())
+	if _, err := admin.Exec(`create database ` + name); err != nil {
+		t.Fatalf("create database: %v", err)
+	}
+	t.Cleanup(func() {
+		if _, err := admin.Exec(`drop database ` + name + ` with (force)`); err != nil {
+			t.Errorf("drop database: %v", err)
+		}
+	})
+
+	if u, err := url.Parse(dsn); err == nil && (u.Scheme == "postgres" || u.Scheme == "postgresql") {
+		u.Path = "/" + name
+		q := u.Query()
+		q.Del("dbname") // lib/pq prefers it to the path
+		u.RawQuery = q.Encode()
+		dsn = u.String()
+	} else {
+		dsn += " dbname=" + name // lib/pq takes the last value
+	}
+	db, err := sql.Open("postgres", dsn)
+	if err != nil {
+		t.Fatalf("open database: %v", err)
+	}
+	t.Cleanup(func() { _ = db.Close() })
+
+	return db
+}
+
+// emailEventStore applies the call_center migrations to a temporary database
+// created through FLOW_TEST_POSTGRES_DSN.
 func emailEventStore(t *testing.T) (*SqlEmailEventStore, *sql.DB) {
 	t.Helper()
 
@@ -43,13 +83,8 @@ func emailEventStore(t *testing.T) (*SqlEmailEventStore, *sql.DB) {
 		t.Fatalf("read accepted_by migration: %v", err)
 	}
 
-	db, err := sql.Open("postgres", dsn)
-	if err != nil {
-		t.Fatalf("open database: %v", err)
-	}
-	t.Cleanup(func() { _ = db.Close() })
-
-	for _, query := range []string{`create schema if not exists flow`, string(ddl), string(upgrade), `truncate flow.email_event`} {
+	db := tempDatabase(t, dsn)
+	for _, query := range []string{`create schema flow`, string(ddl), string(upgrade)} {
 		if _, err := db.Exec(query); err != nil {
 			t.Fatalf("prepare database: %v", err)
 		}
