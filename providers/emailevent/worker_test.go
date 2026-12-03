@@ -35,9 +35,9 @@ func TestWorkerAcceptKeepsStartedFlow(t *testing.T) {
 		results   []model.EmailEventAcceptResult
 		cancelled bool
 	}{
-		{"ownership lost", []model.EmailEventAcceptResult{model.EmailEventOwnershipLost}, true},
-		{"already accepted", []model.EmailEventAcceptResult{model.EmailEventAlreadyAccepted}, false},
-		{"database error is retried", []model.EmailEventAcceptResult{0, model.EmailEventApplied}, false},
+		{"ownership lost", []model.EmailEventAcceptResult{model.EmailEventAcceptOwnershipLost}, true},
+		{"already accepted", []model.EmailEventAcceptResult{model.EmailEventAcceptAlready}, false},
+		{"database error is retried", []model.EmailEventAcceptResult{0, model.EmailEventAcceptApplied}, false},
 	}
 
 	for _, tt := range tests {

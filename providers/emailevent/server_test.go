@@ -119,7 +119,7 @@ func (s *claimStore) MarkAccepted(ctx context.Context, _, _ string) (model.Email
 	<-s.release
 	s.acceptCtxOk.Store(ctx.Err() == nil)
 
-	return model.EmailEventApplied, nil
+	return model.EmailEventAcceptApplied, nil
 }
 
 // Stop between the Flow start and accepted still records accepted and claims
