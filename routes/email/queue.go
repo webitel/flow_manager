@@ -26,6 +26,14 @@ type QueueJoinArg struct {
 	Queue Queue `json:"queue"`
 }
 
+// emailEventConnection is an EmailConnection started by an email-service event;
+// its ids come from the event, not from editable Flow variables.
+type emailEventConnection interface {
+	model.EmailConnection
+	EventId() string
+	ThreadId() int64
+}
+
 type emailQueueJoiner interface {
 	EmailJoinToQueue(ctx context.Context, in *cc.EmailJoinToQueueRequest) (*cc.EmailJoinToQueueResponse, error)
 }
@@ -49,7 +57,7 @@ var defaultJoinRetry = joinRetry{
 }
 
 func (r *Router) joinQueue(ctx context.Context, scope *flow.Flow, conn model.EmailConnection, args interface{}) (res model.Response, appErr *model.AppError) {
-	event, ok := conn.(model.EmailEventConnection)
+	event, ok := conn.(emailEventConnection)
 	if !ok {
 		return nil, model.NewAppError("Email.JoinQueue", "email.join_queue.not_supported", nil,
 			"joinQueue needs a connection started by an email-service event", http.StatusBadRequest)
@@ -92,7 +100,7 @@ func setJoinError(ctx context.Context, conn model.EmailConnection, appErr *model
 }
 
 // joinEmailQueue joins the Thread of the event and stores the cc_* variables.
-func joinEmailQueue(ctx context.Context, cli emailQueueJoiner, conn model.EmailEventConnection, queueId int32, rt joinRetry) (model.Response, *model.AppError) {
+func joinEmailQueue(ctx context.Context, cli emailQueueJoiner, conn emailEventConnection, queueId int32, rt joinRetry) (model.Response, *model.AppError) {
 	if queueId <= 0 {
 		return nil, model.NewAppError("Email.JoinQueue", "email.join_queue.valid.queue", nil,
 			"queue id or name is required", http.StatusBadRequest)

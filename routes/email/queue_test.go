@@ -15,7 +15,7 @@ import (
 )
 
 type fakeEventConn struct {
-	model.EmailEventConnection
+	emailEventConnection
 	vars model.Variables
 }
 
