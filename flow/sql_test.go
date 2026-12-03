@@ -57,7 +57,8 @@ func TestExternalSQLArgs_Validate(t *testing.T) {
 			name:    "empty_dsn",
 			args:    newTestExternalSQLArgs("select 1 from table", " ", ""),
 			wantErr: true,
-		}, {
+		},
+		{
 			name:    "dsn_with_variables",
 			args:    newTestExternalSQLArgs("select 1 from table", "${DSN}", ""),
 			wantErr: true,
@@ -154,15 +155,18 @@ func TestExternalSQLArgs_Prepare(t *testing.T) {
 			name: "dsn_global_driver_local",
 			args: ExternalSQLArgs{Driver: "${local}", DSN: "$${antonio}"},
 			want: ExternalSQLArgs{Driver: "${local}", DSN: "banderas"},
-		}, {
+		},
+		{
 			name: "dsn_and_driver_local",
 			args: ExternalSQLArgs{Driver: "${local}", DSN: "${local_local}"},
 			want: ExternalSQLArgs{Driver: "${local}", DSN: "${local_local}"},
-		}, {
+		},
+		{
 			name: "dsn_and_driver_global_not_normalized",
 			args: ExternalSQLArgs{Driver: "    $${test}", DSN: "    $${antonio}    "},
 			want: ExternalSQLArgs{Driver: "test", DSN: "banderas"},
-		}, {
+		},
+		{
 			name: "empty_dsn_and_non_variable_driver",
 			args: ExternalSQLArgs{Driver: "postgres"},
 			want: ExternalSQLArgs{Driver: "postgres"},

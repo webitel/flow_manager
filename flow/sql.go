@@ -65,7 +65,8 @@ func (a *ExternalSQLArgs) Validate() *model.AppError {
 		return ErrorRequiredParameter("sql", "query")
 	}
 
-	if compileVars.MatchString(a.Query) { //find global variables + local
+	//find global variables + local
+	if compileVars.MatchString(a.Query) {
 		return model.NewAppError(
 			"Prepare",
 			"flow.sql_args.prepare.variables_usage",
@@ -123,7 +124,7 @@ func (a *ExternalSQLArgs) Prepare(fn func(string) string) *ExternalSQLArgs {
 	return a
 }
 
-func (r *router) SqlHandler(ctx context.Context, scope *Flow, conn model.Connection, args any) (model.Response, *model.AppError) {
+func (r *router) SQLHandler(ctx context.Context, scope *Flow, conn model.Connection, args any) (model.Response, *model.AppError) {
 	req := DefaultExternalSQLArgs()
 	if err := scope.DecodeSrc(args, req); err != nil {
 		return nil, err
