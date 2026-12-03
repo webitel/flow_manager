@@ -4,6 +4,7 @@ import (
 	"context"
 	"net/http"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"google.golang.org/grpc/codes"
@@ -241,6 +242,52 @@ func TestWorkerPassesFallbackQueue(t *testing.T) {
 			if v := <-got; v != tt.want || st.settled != "accepted" {
 				t.Fatalf("cc_fallback_queue_id %q, settled %q; want %q, accepted", v, st.settled, tt.want)
 			}
+		})
+	}
+}
+
+// launch bounds the schema load by flowStartTimeout; a failed or stopped launch
+// closes the connection, which uncounts its Flow.
+func TestWorkerLaunch(t *testing.T) {
+	waitCtx := func(ctx context.Context) *model.AppError {
+		<-ctx.Done()
+		return model.NewAppError("test", "test", nil, ctx.Err().Error(), http.StatusGatewayTimeout)
+	}
+	tests := []struct {
+		name     string
+		launch   func(context.Context) *model.AppError
+		stopAt   time.Duration // 0: the worker is not stopped
+		want     launchOutcome
+		wantTime time.Duration
+		closed   bool
+	}{
+		{name: "started", launch: func(context.Context) *model.AppError { return nil }, want: outcomeStarted},
+		{name: "schema load timed out", launch: waitCtx, want: outcomeFailed, wantTime: flowStartTimeout, closed: true},
+		{name: "stopped", launch: waitCtx, stopAt: time.Second, want: outcomeStopped, wantTime: time.Second, closed: true},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				ctx, cancel := context.WithCancel(context.Background())
+				defer cancel()
+				if tt.stopAt > 0 {
+					time.AfterFunc(tt.stopAt, cancel)
+				}
+				launcher := launcherFunc(func(ctx context.Context, _ model.EmailConnection) *model.AppError { return tt.launch(ctx) })
+				w := &worker{srv: &Server{launcher: launcher}, log: testLog}
+				flowId := int64(1)
+				conn := NewConnection(context.Background(), "flow-1", &InboundMessage{FlowId: &flowId}, testLog)
+				closed := false
+				conn.onClose = func() { closed = true }
+
+				start := time.Now()
+				got, _ := w.launch(ctx, conn)
+				if elapsed := time.Since(start); got != tt.want || elapsed != tt.wantTime || closed != tt.closed {
+					t.Fatalf("outcome %d after %s, closed %v; want %d after %s, %v", got, elapsed, closed, tt.want, tt.wantTime, tt.closed)
+				}
+				conn.Close()
+			})
 		})
 	}
 }

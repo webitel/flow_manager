@@ -5,10 +5,13 @@ package emailevent
 import (
 	"context"
 	"database/sql"
+	"fmt"
 	"net/http"
+	"net/url"
 	"os"
 	"path/filepath"
 	"testing"
+	"time"
 
 	"github.com/go-gorp/gorp"
 
@@ -22,6 +25,44 @@ type masterOnly struct {
 }
 
 func (s masterOnly) GetMaster() *gorp.DbMap { return s.db }
+
+// tempDatabase creates a database for the test and drops it afterwards; the
+// database of dsn stays untouched.
+func tempDatabase(t *testing.T, dsn string) *sql.DB {
+	t.Helper()
+
+	admin, err := sql.Open("postgres", dsn)
+	if err != nil {
+		t.Fatalf("open database: %v", err)
+	}
+	t.Cleanup(func() { _ = admin.Close() })
+	name := fmt.Sprintf("flow_test_%d", time.Now().UnixNano())
+	if _, err := admin.Exec(`create database ` + name); err != nil {
+		t.Fatalf("create database: %v", err)
+	}
+	t.Cleanup(func() {
+		if _, err := admin.Exec(`drop database ` + name + ` with (force)`); err != nil {
+			t.Errorf("drop database: %v", err)
+		}
+	})
+
+	if u, err := url.Parse(dsn); err == nil && (u.Scheme == "postgres" || u.Scheme == "postgresql") {
+		u.Path = "/" + name
+		q := u.Query()
+		q.Del("dbname") // lib/pq prefers it to the path
+		u.RawQuery = q.Encode()
+		dsn = u.String()
+	} else {
+		dsn += " dbname=" + name // lib/pq takes the last value
+	}
+	db, err := sql.Open("postgres", dsn)
+	if err != nil {
+		t.Fatalf("open database: %v", err)
+	}
+	t.Cleanup(func() { _ = db.Close() })
+
+	return db
+}
 
 // The worker records the launch result of the router in the Inbox.
 func TestWorkerRecordsLaunch(t *testing.T) {
@@ -37,12 +78,12 @@ func TestWorkerRecordsLaunch(t *testing.T) {
 	if err != nil {
 		t.Fatalf("read accepted_by migration: %v", err)
 	}
-	db, err := sql.Open("postgres", dsn)
+	route, err := os.ReadFile(filepath.Join(filepath.Dir(migration), "email_route.sql"))
 	if err != nil {
-		t.Fatalf("open database: %v", err)
+		t.Fatalf("read route migration: %v", err)
 	}
-	defer db.Close()
-	if _, err := db.Exec(`create schema if not exists flow`); err != nil {
+	db := tempDatabase(t, dsn)
+	if _, err := db.Exec(`create schema flow`); err != nil {
 		t.Fatalf("create schema: %v", err)
 	}
 	if _, err := db.Exec(string(ddl)); err != nil {
@@ -50,6 +91,9 @@ func TestWorkerRecordsLaunch(t *testing.T) {
 	}
 	if _, err := db.Exec(string(upgrade)); err != nil {
 		t.Fatalf("add accepted_by: %v", err)
+	}
+	if _, err := db.Exec(string(route)); err != nil {
+		t.Fatalf("add route: %v", err)
 	}
 
 	st := sqlstore.NewSqlEmailEventStore(masterOnly{db: &gorp.DbMap{Db: db, Dialect: &sqlstore.PostgresJSONDialect{}}})
