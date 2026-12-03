@@ -31,11 +31,12 @@ negative or unparsable, or exceeds its limit.
 
 ### Flow variables
 
-The variables keep the names and formats of the IMAP path: `id` (the Message ID
-in email-service), `message_id`, `from`, `to`, `cc`, `sender` and `reply_to`
-(addresses without display names, comma separated), `in_reply_to`, `subject`,
-`body` (plain text, possibly truncated), `attachments` (JSON of stored files)
-and `wbt_contact_id` (when the contact is known).
+The variables keep the names and formats of the IMAP path: `message_id`, `from`,
+`to`, `cc`, `sender` and `reply_to` (addresses without display names, comma
+separated), `in_reply_to`, `subject`, `body` (plain text, possibly truncated),
+`attachments` (JSON of stored files) and `wbt_contact_id` (when the contact is
+known). `id` is not set, since on the IMAP path it is the `cc_email` row: the
+Message ID in email-service is `email_message_id`.
 
 New variables: `email_event_id`, `email_profile_id`, `email_thread_id`,
 `email_message_id`, `body_truncated`, and `from_truncated`,

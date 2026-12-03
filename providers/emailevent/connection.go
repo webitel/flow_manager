@@ -66,7 +66,6 @@ func NewConnection(ctx context.Context, nodeId string, event *InboundMessage, lo
 func variables(event *InboundMessage) model.Variables {
 	s := event.Snapshot
 	vars := model.Variables{
-		"id":          strconv.FormatInt(event.MessageId, 10),
 		"message_id":  s.InternetMessageId,
 		"from":        addresses(s.From),
 		"to":          addresses(s.To),
