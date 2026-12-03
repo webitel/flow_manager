@@ -27,9 +27,10 @@ func TestConnectionVariables(t *testing.T) {
 		t.Fatalf("decode: %v", err)
 	}
 
-	vars := NewConnection(context.Background(), "flow-1", event, testLog).Variables()
+	conn := NewConnection(context.Background(), "flow-1", event, testLog)
+	vars := conn.Variables()
 	want := map[string]string{
-		"id": "5", "message_id": "<m@example.com>", "in_reply_to": "<p@example.com>", "subject": "Hi",
+		"message_id": "<m@example.com>", "in_reply_to": "<p@example.com>", "subject": "Hi",
 		"from": "a@example.com", "to": "b@example.com,c@example.com", "cc": "", "body": "text",
 		"attachments":    `[{"id":7,"name":"f.pdf","size":8,"mime":"application/pdf","view_name":null,"server":"","channel":"mail"}]`,
 		"wbt_contact_id": "6", "email_event_id": "0199b2a4-3c4e-7a10-8f2e-1b2c3d4e5f60",
@@ -42,7 +43,12 @@ func TestConnectionVariables(t *testing.T) {
 			t.Errorf("%s = %q, want %q", name, vars[name], value)
 		}
 	}
-	if _, ok := vars["body_html"]; ok {
-		t.Error("body_html must not be set")
+	for _, name := range []string{"id", "body_html"} {
+		if _, ok := vars[name]; ok {
+			t.Errorf("%s must not be set", name)
+		}
+	}
+	if value := conn.ParseText("${id}"); value != "" {
+		t.Errorf("${id} = %q, want empty", value)
 	}
 }

@@ -31,16 +31,18 @@ negative or unparsable, or exceeds its limit.
 
 ### Flow variables
 
-The variables keep the names and formats of the IMAP path: `id` (the Message ID
-in email-service), `message_id`, `from`, `to`, `cc`, `sender` and `reply_to`
-(addresses without display names, comma separated), `in_reply_to`, `subject`,
-`body` (plain text, possibly truncated), `attachments` (JSON of stored files)
-and `wbt_contact_id` (when the contact is known).
+The variables keep the names and formats of the IMAP path: `message_id`, `from`,
+`to`, `cc`, `sender` and `reply_to` (addresses without display names, comma
+separated), `in_reply_to`, `subject`, `body` (plain text, possibly truncated),
+`attachments` (JSON of stored files) and `wbt_contact_id` (when the contact is
+known). `id` is not set, since on the IMAP path it is the `cc_email` row: the
+Message ID in email-service is `email_message_id`.
 
 New variables: `email_event_id`, `email_profile_id`, `email_thread_id`,
 `email_message_id`, `body_truncated`, and `from_truncated`,
 `sender_truncated`, `reply_to_truncated`, `to_truncated`, `cc_truncated` and
 `attachments_truncated` (`true` when email-service cut the list).
+An undefined variable in these event Flows expands to `""`, not `"<nil>"`.
 
 There is no `body_html`. The `reply` application returns an error, and the
 applications that read `cc_email`, such as email properties, do not work with
