@@ -17,11 +17,13 @@ import (
 	"github.com/webitel/flow_manager/model"
 )
 
-type QueueParameters struct {
-	Queue struct {
-		Id   int32  `json:"id"`
-		Name string `json:"name"`
-	} `json:"queue"`
+type Queue struct {
+	Id   int32  `json:"id"`
+	Name string `json:"name"`
+}
+
+type QueueJoinArg struct {
+	Queue Queue `json:"queue"`
 }
 
 type emailQueueJoiner interface {
@@ -54,7 +56,7 @@ func (r *Router) joinQueue(ctx context.Context, scope *flow.Flow, conn model.Ema
 	}
 	defer func() { setJoinError(ctx, event, appErr) }()
 
-	var argv QueueParameters
+	var argv QueueJoinArg
 	if err := r.Decode(scope, args, &argv); err != nil {
 		return nil, err
 	}
