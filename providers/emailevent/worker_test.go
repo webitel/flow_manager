@@ -47,7 +47,7 @@ func TestWorkerAcceptKeepsStartedFlow(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			st := &acceptStore{results: tt.results}
-			w := &worker{Server: &Server{store: st}, log: testLog, minBackoff: time.Millisecond, maxBackoff: time.Millisecond}
+			w := &worker{srv: &Server{store: st}, log: testLog, minBackoff: time.Millisecond, maxBackoff: time.Millisecond}
 			flowId := int64(1)
 			conn := NewConnection(context.Background(), "flow-1", &InboundMessage{FlowId: &flowId}, testLog)
 			uncounted := false
@@ -112,7 +112,7 @@ func TestWorkerWakesUpBeforeFlow(t *testing.T) {
 	for name, tt := range tests {
 		t.Run(name, func(t *testing.T) {
 			st, waker := &settleStore{}, &fakeWaker{err: tt.err}
-			w := &worker{Server: &Server{store: st, waker: waker}, log: testLog, minBackoff: time.Millisecond, maxBackoff: time.Millisecond}
+			w := &worker{srv: &Server{store: st, waker: waker}, log: testLog, minBackoff: time.Millisecond, maxBackoff: time.Millisecond}
 
 			w.process(context.Background(), &model.EmailEvent{EventId: "0199b2a4-3c4e-7a10-8f2e-1b2c3d4e5f60", Payload: []byte(eventWithoutFlow)})
 
