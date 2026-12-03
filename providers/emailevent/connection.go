@@ -25,7 +25,7 @@ type Connection struct {
 	nodeId             string
 	schemaId           int
 	variables          model.Variables
-	ctx                context.Context //nolint:containedctx
+	ctx                context.Context //nolint:containedctx // Context(); cancelled by Close
 	cancel             context.CancelFunc
 	log                *wlog.Logger
 	// onClose runs once: when the Flow ends or its launch fails.

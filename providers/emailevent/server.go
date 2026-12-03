@@ -44,10 +44,10 @@ type Server struct {
 	launcher model.EmailEventLauncher
 
 	// ctx carries claimed events and their Flows; it outlives intake.
-	ctx    context.Context //nolint:containedctx
+	ctx    context.Context //nolint:containedctx // cancelled by Stop after Flows end
 	cancel context.CancelFunc
 	// intake runs the consumer, claims and upkeep; Stop ends it first.
-	intake      context.Context //nolint:containedctx
+	intake      context.Context //nolint:containedctx // cancelled first by Stop
 	stopIntake  context.CancelFunc
 	flows       sync.WaitGroup
 	stopTimeout time.Duration
