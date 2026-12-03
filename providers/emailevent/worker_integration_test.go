@@ -62,10 +62,10 @@ func TestWorkerRecordsLaunch(t *testing.T) {
 		state     model.EmailEventState
 		wantTries int32
 	}{
-		{name: "a started flow is accepted", state: model.EmailEventAccepted},
-		{name: "a failed launch is retried", launchErr: http.StatusInternalServerError, state: model.EmailEventPending, wantTries: 1},
+		{name: "a started flow is accepted", state: model.EmailEventStateAccepted},
+		{name: "a failed launch is retried", launchErr: http.StatusInternalServerError, state: "pending", wantTries: 1},
 		{name: "a schema still missing at the limit fails", attempts: missingSchemaAttempts - 1,
-			launchErr: http.StatusNotFound, state: model.EmailEventFailed, wantTries: missingSchemaAttempts},
+			launchErr: http.StatusNotFound, state: model.EmailEventStateFailed, wantTries: missingSchemaAttempts},
 	}
 
 	for _, tt := range tests {

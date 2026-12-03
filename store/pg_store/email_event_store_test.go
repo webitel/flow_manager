@@ -141,7 +141,7 @@ func TestEmailEventStore(t *testing.T) {
 		}
 		claim(newOwner)
 
-		if result, appErr := s.MarkAccepted(ctx, oldOwner, e.EventId); appErr != nil || result != model.EmailEventOwnershipLost {
+		if result, appErr := s.MarkAccepted(ctx, oldOwner, e.EventId); appErr != nil || result != model.EmailEventAcceptOwnershipLost {
 			t.Fatalf("accept by the old owner: %v, %v", result, appErr)
 		}
 		if released, appErr := s.Release(ctx, oldOwner, e.EventId, "late", 0); appErr != nil || released {
@@ -149,12 +149,12 @@ func TestEmailEventStore(t *testing.T) {
 		}
 
 		// The repeat stands for a retry after a commit whose reply was lost.
-		for _, want := range []model.EmailEventAcceptResult{model.EmailEventApplied, model.EmailEventAlreadyAccepted} {
+		for _, want := range []model.EmailEventAcceptResult{model.EmailEventAcceptApplied, model.EmailEventAcceptAlready} {
 			if result, appErr := s.MarkAccepted(ctx, newOwner, e.EventId); appErr != nil || result != want {
 				t.Fatalf("accept by the new owner: %v, %v; want %v", result, appErr, want)
 			}
 		}
-		if result, appErr := s.MarkAccepted(ctx, oldOwner, e.EventId); appErr != nil || result != model.EmailEventOwnershipLost {
+		if result, appErr := s.MarkAccepted(ctx, oldOwner, e.EventId); appErr != nil || result != model.EmailEventAcceptOwnershipLost {
 			t.Fatalf("late accept by the old owner: %v, %v", result, appErr)
 		}
 	})

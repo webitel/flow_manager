@@ -54,11 +54,9 @@ where event_id in (
 
 func (s *SqlEmailEventStore) Claim(ctx context.Context, owner string, lease time.Duration) (*model.EmailEvent, *model.AppError) {
 	var (
-		e        model.EmailEvent
-		flowId   sql.NullInt64
-		payload  string
-		lockedBy string
-		until    time.Time
+		e       model.EmailEvent
+		flowId  sql.NullInt64
+		payload string
 	)
 
 	err := s.GetMaster().WithContext(ctx).QueryRow(`with due as (
@@ -74,10 +72,10 @@ set state = 'processing', locked_by = $1,
 from due
 where e.event_id = due.event_id
 returning e.event_id, e.domain_id, e.event_type, e.schema_version, e.thread_id, e.message_id,
-    e.flow_id, e.payload::text, e.attempts, e.next_attempt_at, e.locked_by, e.locked_until, e.created_at`,
+    e.flow_id, e.payload::text, e.attempts`,
 		owner, lease.Milliseconds()).Scan(
 		&e.EventId, &e.DomainId, &e.EventType, &e.SchemaVersion, &e.ThreadId, &e.MessageId,
-		&flowId, &payload, &e.Attempts, &e.NextAttemptAt, &lockedBy, &until, &e.CreatedAt,
+		&flowId, &payload, &e.Attempts,
 	)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, nil
@@ -90,9 +88,6 @@ returning e.event_id, e.domain_id, e.event_type, e.schema_version, e.thread_id, 
 		e.FlowId = &flowId.Int64
 	}
 	e.Payload = []byte(payload)
-	e.State = model.EmailEventProcessing
-	e.LockedBy = lockedBy
-	e.LockedUntil = &until
 
 	return &e, nil
 }
@@ -111,7 +106,7 @@ where event_id = $1 and state = 'processing' and locked_by = $2`,
 		return 0, appErr
 	}
 	if affected == 1 {
-		return model.EmailEventApplied, nil
+		return model.EmailEventAcceptApplied, nil
 	}
 
 	// Read a fresh snapshot in case a previous accept committed during the update.
@@ -124,10 +119,10 @@ where event_id = $1 and state = 'processing' and locked_by = $2`,
 		return 0, emailEventError(where, err)
 	}
 	if alreadyAccepted {
-		return model.EmailEventAlreadyAccepted, nil
+		return model.EmailEventAcceptAlready, nil
 	}
 
-	return model.EmailEventOwnershipLost, nil
+	return model.EmailEventAcceptOwnershipLost, nil
 }
 
 func (s *SqlEmailEventStore) Release(ctx context.Context, owner, eventId, reason string, delay time.Duration) (bool, *model.AppError) {
