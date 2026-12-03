@@ -355,6 +355,10 @@ func (c *Connection) RecordSession(ctx context.Context, args *model.RecordSessio
 		vars["record_sample_rate"] = c.resample
 	}
 
+	if args.FormatVar != "" {
+		vars[args.FormatVar] = true
+	}
+
 	if _, err := c.setInternal(ctx, vars); err != nil {
 		return nil, err
 	}

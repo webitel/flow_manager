@@ -2,19 +2,69 @@ package call
 
 import "testing"
 
-func TestRecordSessionArgNormalize(t *testing.T) {
+func TestRecordSessionArgToRequest(t *testing.T) {
 	tests := []struct {
-		name      string
-		in        RecordSessionArg
-		wantType  string
-		wantForce bool
+		name          string
+		in            RecordSessionArg
+		vars          map[string]string
+		wantType      string
+		wantForce     bool
+		wantFormatVar string
 	}{
-		{name: "video format forces", in: RecordSessionArg{Type: "mp4"}, wantType: "mp4", wantForce: true},
-		{name: "video format upper case", in: RecordSessionArg{Type: "MP4"}, wantType: "MP4", wantForce: true},
-		{name: "video format with spaces", in: RecordSessionArg{Type: " mp4 "}, wantType: " mp4 ", wantForce: true},
-		{name: "audio format keeps dedupe", in: RecordSessionArg{Type: "mp3"}, wantType: "mp3", wantForce: false},
-		{name: "empty format defaults to audio", in: RecordSessionArg{}, wantType: defaultRecordSessionFormat, wantForce: false},
-		{name: "explicit force kept", in: RecordSessionArg{Type: "mp3", Force: true}, wantType: "mp3", wantForce: true},
+		{
+			name:          "extra format forced first time",
+			in:            RecordSessionArg{Type: "mp4"},
+			wantType:      "mp4",
+			wantForce:     true,
+			wantFormatVar: "wbt_record_session_format_mp4",
+		},
+		{
+			name:          "extra format already started",
+			in:            RecordSessionArg{Type: "mp4"},
+			vars:          map[string]string{"wbt_record_session_format_mp4": "true"},
+			wantType:      "mp4",
+			wantForce:     false,
+			wantFormatVar: "wbt_record_session_format_mp4",
+		},
+		{
+			name:          "extra format normalized for var",
+			in:            RecordSessionArg{Type: " MP4 "},
+			wantType:      " MP4 ",
+			wantForce:     true,
+			wantFormatVar: "wbt_record_session_format_mp4",
+		},
+		{
+			name:          "other extra format started separately",
+			in:            RecordSessionArg{Type: "wav"},
+			vars:          map[string]string{"wbt_record_session_format_mp4": "true"},
+			wantType:      "wav",
+			wantForce:     true,
+			wantFormatVar: "wbt_record_session_format_wav",
+		},
+		{
+			name:     "default format keeps dedupe",
+			in:       RecordSessionArg{Type: "mp3"},
+			wantType: "mp3",
+		},
+		{
+			name:     "empty format defaults to mp3",
+			in:       RecordSessionArg{},
+			wantType: defaultRecordSessionFormat,
+		},
+		{
+			name:      "explicit force kept for default format",
+			in:        RecordSessionArg{Type: "mp3", Force: true},
+			wantType:  "mp3",
+			wantForce: true,
+		},
+		{
+			name:          "explicit force kept for started extra format",
+			in:            RecordSessionArg{Type: "mp4", Force: true},
+			vars:          map[string]string{"wbt_record_session_format_mp4": "true"},
+			wantType:      "mp4",
+			wantForce:     true,
+			wantFormatVar: "wbt_record_session_format_mp4",
+		},
 	}
 
 	for _, tc := range tests {
@@ -26,9 +76,17 @@ func TestRecordSessionArgNormalize(t *testing.T) {
 				t.Fatalf("Type = %q, want %q", arg.Type, tc.wantType)
 			}
 
-			req := arg.ToRequest()
+			req := arg.ToRequest(func(key string) (string, bool) {
+				v, ok := tc.vars[key]
+
+				return v, ok
+			})
 			if req.Force != tc.wantForce {
-				t.Fatalf("ToRequest().Force = %v, want %v", req.Force, tc.wantForce)
+				t.Fatalf("Force = %v, want %v", req.Force, tc.wantForce)
+			}
+
+			if req.FormatVar != tc.wantFormatVar {
+				t.Fatalf("FormatVar = %q, want %q", req.FormatVar, tc.wantFormatVar)
 			}
 		})
 	}
