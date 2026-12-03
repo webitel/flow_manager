@@ -65,7 +65,7 @@ func (a *ExternalSQLArgs) Validate() *model.AppError {
 		return ErrorRequiredParameter("sql", "query")
 	}
 
-	//find global variables + local
+	// find global variables + local
 	if compileVars.MatchString(a.Query) {
 		return model.NewAppError(
 			"Prepare",
