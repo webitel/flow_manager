@@ -28,7 +28,7 @@ const (
 
 // worker claims Inbox rows one at a time and starts their Flows.
 type worker struct {
-	*Server
+	srv *Server
 
 	owner      string
 	log        *wlog.Logger
@@ -41,7 +41,7 @@ func newWorker(s *Server, index int) *worker {
 	owner := fmt.Sprintf("%s/%s/%d", s.nodeId, s.runId, index)
 
 	return &worker{
-		Server:     s,
+		srv:        s,
 		owner:      owner,
 		log:        s.log.With(wlog.String("worker_id", owner)),
 		minBackoff: retryInitialInterval,
@@ -53,7 +53,7 @@ func (w *worker) run(ctx context.Context) {
 	var backoff time.Duration
 
 	for ctx.Err() == nil {
-		row, appErr := w.store.Claim(ctx, w.owner, leaseDuration)
+		row, appErr := w.srv.store.Claim(ctx, w.owner, leaseDuration)
 		switch {
 		case appErr != nil:
 			if ctx.Err() != nil {
@@ -68,7 +68,7 @@ func (w *worker) run(ctx context.Context) {
 		default:
 			backoff = 0
 			// A claimed event is finished even when intake stops.
-			w.process(w.ctx, row)
+			w.process(w.srv.ctx, row)
 		}
 	}
 }
@@ -98,9 +98,9 @@ func (w *worker) process(ctx context.Context, row *model.EmailEvent) {
 		return
 	}
 
-	conn := NewConnection(w.ctx, w.nodeId, event, w.Server.log)
-	w.flows.Add(1)
-	conn.onClose = w.flows.Done
+	conn := NewConnection(w.srv.ctx, w.srv.nodeId, event, w.srv.log)
+	w.srv.flows.Add(1)
+	conn.onClose = w.srv.flows.Done
 	switch outcome, launchErr := w.launch(ctx, conn); outcome {
 	case outcomeStarted:
 		w.accept(ctx, row, conn, log)
@@ -117,7 +117,7 @@ func (w *worker) launch(ctx context.Context, conn *Connection) (launchOutcome, *
 	launchCtx, cancel := context.WithTimeout(ctx, flowStartTimeout)
 	defer cancel()
 
-	if appErr := w.launcher.LaunchEmailEvent(launchCtx, conn); appErr != nil {
+	if appErr := w.srv.launcher.LaunchEmailEvent(launchCtx, conn); appErr != nil {
 		conn.Close()
 		if ctx.Err() != nil {
 			return outcomeStopped, nil
@@ -134,7 +134,7 @@ func (w *worker) accept(ctx context.Context, row *model.EmailEvent, conn *Connec
 	var backoff time.Duration
 
 	for {
-		result, appErr := w.store.MarkAccepted(ctx, w.owner, row.EventId)
+		result, appErr := w.srv.store.MarkAccepted(ctx, w.owner, row.EventId)
 		if appErr == nil {
 			if result == model.EmailEventOwnershipLost {
 				if conn != nil {
@@ -170,7 +170,7 @@ func (w *worker) retry(ctx context.Context, row *model.EmailEvent, launchErr *mo
 	}
 
 	delay := retryDelay(attempts)
-	released, appErr := w.store.Release(ctx, w.owner, row.EventId, launchErr.Error(), delay)
+	released, appErr := w.srv.store.Release(ctx, w.owner, row.EventId, launchErr.Error(), delay)
 	if !w.settled(released, appErr, log) {
 		return
 	}
@@ -180,7 +180,7 @@ func (w *worker) retry(ctx context.Context, row *model.EmailEvent, launchErr *mo
 }
 
 func (w *worker) fail(ctx context.Context, row *model.EmailEvent, reason string, log *wlog.Logger) {
-	failed, appErr := w.store.MarkFailed(ctx, w.owner, row.EventId, reason)
+	failed, appErr := w.srv.store.MarkFailed(ctx, w.owner, row.EventId, reason)
 	if !w.settled(failed, appErr, log) {
 		return
 	}
