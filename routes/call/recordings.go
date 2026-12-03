@@ -22,6 +22,7 @@ type RecordFileArg struct {
 const (
 	recordActionStop           string = "stop"
 	defaultRecordSessionFormat string = "mp3"
+	recordSessionFormatVar     string = "wbt_record_session_format_"
 	defaultRecordSessionMinSec int    = 2
 	recordSessionTemplate      string = "${strepoch()}_${caller_id_number}_${destination_number}"
 	defaultRecordingVarName    string = "wbt_record_session_path"
@@ -62,8 +63,8 @@ func (a *RecordSessionArg) PathVar() string {
 	return cmp.Or(strings.TrimSpace(a.SetVar), defaultRecordingVarName)
 }
 
-func (a *RecordSessionArg) ToRequest() *model.RecordSessionArgs {
-	return &model.RecordSessionArgs{
+func (a *RecordSessionArg) ToRequest(get func(string) (string, bool)) *model.RecordSessionArgs {
+	req := &model.RecordSessionArgs{
 		Name:           a.Name,
 		Format:         a.Type,
 		MinSec:         a.MinSec,
@@ -73,6 +74,18 @@ func (a *RecordSessionArg) ToRequest() *model.RecordSessionArgs {
 		Force:          a.Force,
 		PathVar:        a.PathVar(),
 	}
+
+	format := strings.ToLower(strings.TrimSpace(a.Type))
+	if format == defaultRecordSessionFormat {
+		return req
+	}
+
+	req.FormatVar = recordSessionFormatVar + format
+	if _, started := get(req.FormatVar); !started {
+		req.Force = true
+	}
+
+	return req
 }
 
 func (r *Router) recordFile(ctx context.Context, scope *flow.Flow, call model.Call, args any) (model.Response, *model.AppError) {
@@ -119,7 +132,7 @@ func (r *Router) recordSession(ctx context.Context, scope *flow.Flow, call model
 		return call.RecordSessionStop(ctx, argv.PathVar())
 	}
 
-	return call.RecordSession(ctx, argv.ToRequest())
+	return call.RecordSession(ctx, argv.ToRequest(call.Get))
 }
 
 func (r *Router) startRecordAllCalls(ctx context.Context, call model.Call) *model.AppError {

@@ -753,4 +753,5 @@ type RecordSessionArgs struct {
 	FollowTransfer bool
 	Force          bool
 	PathVar        string
+	FormatVar      string
 }
