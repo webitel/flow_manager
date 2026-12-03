@@ -214,7 +214,7 @@ func (w *worker) accept(ctx context.Context, row *model.EmailEvent, conn *Connec
 	for {
 		result, appErr := w.srv.store.MarkAccepted(ctx, w.owner, row.EventId)
 		if appErr == nil {
-			if result == model.EmailEventOwnershipLost {
+			if result == model.EmailEventAcceptOwnershipLost {
 				if conn != nil {
 					// The router uncounts the Flow once flow.Route returns.
 					conn.cancel()

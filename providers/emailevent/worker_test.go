@@ -39,9 +39,9 @@ func TestWorkerAcceptKeepsStartedFlow(t *testing.T) {
 		results   []model.EmailEventAcceptResult
 		cancelled bool
 	}{
-		{"ownership lost", []model.EmailEventAcceptResult{model.EmailEventOwnershipLost}, true},
-		{"already accepted", []model.EmailEventAcceptResult{model.EmailEventAlreadyAccepted}, false},
-		{"database error is retried", []model.EmailEventAcceptResult{0, model.EmailEventApplied}, false},
+		{"ownership lost", []model.EmailEventAcceptResult{model.EmailEventAcceptOwnershipLost}, true},
+		{"already accepted", []model.EmailEventAcceptResult{model.EmailEventAcceptAlready}, false},
+		{"database error is retried", []model.EmailEventAcceptResult{0, model.EmailEventAcceptApplied}, false},
 	}
 
 	for _, tt := range tests {
@@ -84,7 +84,7 @@ type settleStore struct {
 
 func (s *settleStore) MarkAccepted(context.Context, string, string) (model.EmailEventAcceptResult, *model.AppError) {
 	s.settled = "accepted"
-	return model.EmailEventApplied, nil
+	return model.EmailEventAcceptApplied, nil
 }
 
 func (s *settleStore) Release(context.Context, string, string, string, time.Duration) (bool, *model.AppError) {
