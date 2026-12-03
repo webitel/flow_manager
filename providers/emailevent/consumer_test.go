@@ -52,10 +52,10 @@ func TestConsumerHandlesDeliveries(t *testing.T) {
 		inserts  int
 		wantErr  error // nil acknowledges the delivery
 	}{
-		{name: "invalid payload", body: `{"event_type": "x"}`, wantErr: rabbitmq.ErrReject},
+		{name: "invalid payload", body: `{"event_type": "x"}`, wantErr: rabbitmq.ErrConsumerReject},
 		{name: "stored", body: validEvent, inserts: 1},
 		{name: "transient errors are retried", body: validEvent, errs: []int{transient, transient}, inserts: 3},
-		{name: "invalid data", body: validEvent, errs: []int{invalidData}, inserts: 1, wantErr: rabbitmq.ErrReject},
+		{name: "invalid data", body: validEvent, errs: []int{invalidData}, inserts: 1, wantErr: rabbitmq.ErrConsumerReject},
 		{name: "closed channel stops retries", body: validEvent, errs: forever, cancelAt: 3, inserts: 3, wantErr: context.Canceled},
 	}
 
