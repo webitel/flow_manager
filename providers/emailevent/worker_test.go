@@ -47,7 +47,7 @@ func TestWorkerAcceptKeepsStartedFlow(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			st := &acceptStore{results: tt.results}
-			w := &worker{Server: &Server{store: st}, log: testLog, minBackoff: time.Millisecond, maxBackoff: time.Millisecond}
+			w := &worker{srv: &Server{store: st}, log: testLog, minBackoff: time.Millisecond, maxBackoff: time.Millisecond}
 			flowId := int64(1)
 			conn := NewConnection(context.Background(), "flow-1", &InboundMessage{FlowId: &flowId}, testLog)
 			uncounted := false
@@ -132,7 +132,7 @@ func TestWorkerWakesUpBeforeFlow(t *testing.T) {
 	for name, tt := range tests {
 		t.Run(name, func(t *testing.T) {
 			st, waker := &settleStore{}, &fakeWaker{err: tt.err}
-			w := &worker{Server: &Server{store: st, waker: waker}, log: testLog, minBackoff: time.Millisecond, maxBackoff: time.Millisecond}
+			w := &worker{srv: &Server{store: st, waker: waker}, log: testLog, minBackoff: time.Millisecond, maxBackoff: time.Millisecond}
 
 			w.process(context.Background(), &model.EmailEvent{EventId: "0199b2a4-3c4e-7a10-8f2e-1b2c3d4e5f60", Payload: []byte(eventWithoutFlow)})
 
@@ -150,7 +150,7 @@ func TestWorkerWithoutFlowStartsImmediateFallback(t *testing.T) {
 	fallback := int32(7)
 	st := &settleStore{}
 	w := &worker{
-		Server: &Server{
+		srv: &Server{
 			store: st,
 			waker: &fakeWaker{res: &cc.EmailWakeUpResponse{
 				Result: cc.EmailWakeUpResponse_RESULT_NOT_ACTIVE, FallbackQueueId: &fallback,
@@ -199,7 +199,7 @@ func TestWorkerLaunchesFlowOnlyBeforeRouteDecided(t *testing.T) {
 		}
 		// The event is accepted without handing a connection to the router.
 		st := &settleStore{route: tt.route}
-		w := &worker{Server: &Server{store: st, waker: &fakeWaker{}}, log: testLog, minBackoff: time.Millisecond, maxBackoff: time.Millisecond}
+		w := &worker{srv: &Server{store: st, waker: &fakeWaker{}}, log: testLog, minBackoff: time.Millisecond, maxBackoff: time.Millisecond}
 		w.process(context.Background(), &model.EmailEvent{EventId: "0199b2a4-3c4e-7a10-8f2e-1b2c3d4e5f60", Payload: []byte(eventWithFlow)})
 		if st.settled != "accepted" {
 			t.Errorf("%s: settled %q, want accepted", tt.route.State, st.settled)
@@ -235,7 +235,7 @@ func TestWorkerPassesFallbackQueue(t *testing.T) {
 				return nil
 			})
 			s := &Server{store: st, waker: &fakeWaker{res: tt.res}, log: testLog, launcher: launcher, ctx: context.Background()}
-			w := &worker{Server: s, log: testLog, minBackoff: time.Millisecond, maxBackoff: time.Millisecond}
+			w := &worker{srv: s, log: testLog, minBackoff: time.Millisecond, maxBackoff: time.Millisecond}
 
 			w.process(context.Background(), &model.EmailEvent{EventId: "0199b2a4-3c4e-7a10-8f2e-1b2c3d4e5f60", Payload: []byte(eventWithFlow)})
 			if v := <-got; v != tt.want || st.settled != "accepted" {
