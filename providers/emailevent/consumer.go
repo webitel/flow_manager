@@ -136,7 +136,7 @@ func (c *consumer) Run(ctx context.Context) {
 	}
 }
 
-// handle stores one delivery: nil acknowledges it, rabbitmq.ErrReject sends it
+// handle stores one delivery: nil acknowledges it, rabbitmq.ErrConsumerReject sends it
 // to the dead letter queue, and a cancelled ctx leaves it for redelivery.
 func (c *consumer) handle(ctx context.Context, d amqp.Delivery) error {
 	headerId := headerString(d.Headers[HeaderEventId])
@@ -202,7 +202,7 @@ func (c *consumer) reject(d amqp.Delivery, log *wlog.Logger, category string, re
 	log.Warn("email event sent to the dead letter queue",
 		wlog.String("category", category), wlog.String("routing_key", d.RoutingKey), wlog.Err(reason))
 
-	return fmt.Errorf("%w: %s: %w", rabbitmq.ErrReject, category, reason)
+	return fmt.Errorf("%w: %s: %w", rabbitmq.ErrConsumerReject, category, reason)
 }
 
 func (c *consumer) next(backoff time.Duration) time.Duration {
