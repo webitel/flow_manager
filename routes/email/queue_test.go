@@ -72,8 +72,8 @@ func (j *fakeJoiner) GetAgentIdByExtension(domainId int64, _ string) (*int32, *m
 	return j.agentId, j.lookupErr
 }
 
-func queueArgs(id int32) QueueParameters {
-	var args QueueParameters
+func queueArgs(id int32) QueueJoinArg {
+	var args QueueJoinArg
 	args.Queue.Id = id
 	return args
 }
@@ -171,7 +171,7 @@ func TestJoinEmailQueuePriorityValidation(t *testing.T) {
 				continue
 			}
 			conn := &fakeEventConn{vars: model.Variables{"priority": tc.priority}}
-			var args QueueParameters
+			var args QueueJoinArg
 			scope := &flow.Flow{Connection: conn}
 			if err := scope.Decode(map[string]any{"queue": map[string]any{"id": 3}, "priority": priority}, &args); err != nil {
 				t.Fatal(err)
@@ -209,7 +209,7 @@ func TestJoinEmailQueueEventVariables(t *testing.T) {
 			defer conn.Close()
 			conn.Set(context.Background(), tc.vars)
 			scope := &flow.Flow{Connection: conn}
-			var args QueueParameters
+			var args QueueJoinArg
 			if err := scope.Decode(map[string]any{
 				"queue": map[string]any{"id": 3}, "priority": "${prio}",
 				"agent": map[string]any{"id": "${sticky}"}, "extraEmailCount": "${extra}",
@@ -251,7 +251,7 @@ func TestJoinEmailQueueAgentLookup(t *testing.T) {
 		{input: `{"queue":{"id":3},"agent":{"id":-1}}`, invalid: true},
 		{input: `{"queue":{"id":3},"agent":{"id":4294967297}}`, invalid: true},
 	} {
-		var args QueueParameters
+		var args QueueJoinArg
 		if err := json.Unmarshal([]byte(tc.input), &args); err != nil {
 			t.Fatal(err)
 		}
@@ -396,8 +396,8 @@ func TestStoredFlowRequest(t *testing.T) {
 	queue, other := int32(3), int32(5) // fakeJoiner resolves a queue name to 3, "unknown" to 0
 	in := &model.EmailRouteIntent{QueueId: queue, Priority: 20, StickyAgentId: 8, ExtraEmailCount: true}
 	ext := "2002"
-	args := func(id int32, name string, priority any) QueueParameters {
-		p := QueueParameters{Priority: priority, Agent: &struct {
+	args := func(id int32, name string, priority any) QueueJoinArg {
+		p := QueueJoinArg{Priority: priority, Agent: &struct {
 			Id        any     `json:"id"`
 			Extension *string `json:"extension"`
 		}{Extension: &ext}}
@@ -415,7 +415,7 @@ func TestStoredFlowRequest(t *testing.T) {
 	cases := []struct {
 		name    string
 		route   *model.EmailRoute
-		argv    QueueParameters
+		argv    QueueJoinArg
 		kept    bool
 		lookups int
 		errId   string
@@ -464,7 +464,7 @@ func TestJoinErrorVariable(t *testing.T) {
 	ctx := context.Background()
 	conn := &mergingConn{}
 	down := status.Error(codes.Unavailable, "down")
-	var argv QueueParameters
+	var argv QueueJoinArg
 	argv.Queue.Id = 3
 
 	_, appErr := joinEmailQueue(ctx, &fakeJoiner{errs: []error{down, down, down}}, conn, argv, testRetry)

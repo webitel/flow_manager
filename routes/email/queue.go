@@ -20,12 +20,14 @@ import (
 	"github.com/webitel/flow_manager/providers/emailevent"
 )
 
-type QueueParameters struct {
-	Queue struct {
-		Id   int32  `json:"id"`
-		Name string `json:"name"`
-	} `json:"queue"`
-	Priority any `json:"priority"`
+type Queue struct {
+	Id   int32  `json:"id"`
+	Name string `json:"name"`
+}
+
+type QueueJoinArg struct {
+	Queue    Queue `json:"queue"`
+	Priority any   `json:"priority"`
 	Agent    *struct {
 		Id        any     `json:"id"`
 		Extension *string `json:"extension"`
@@ -73,7 +75,7 @@ func (r *Router) joinQueue(ctx context.Context, scope *flow.Flow, conn model.Ema
 	}
 	defer func() { setJoinError(ctx, event, appErr) }()
 
-	var argv QueueParameters
+	var argv QueueJoinArg
 	if err := r.Decode(scope, args, &argv); err != nil {
 		return nil, err
 	}
@@ -129,7 +131,7 @@ func setJoinError(ctx context.Context, conn model.EmailConnection, appErr *model
 }
 
 // joinEmailQueue freezes routing values once before any transport retry.
-func joinEmailQueue(ctx context.Context, cli emailQueueService, conn model.EmailEventConnection, argv QueueParameters, rt joinRetry) (model.Response, *model.AppError) {
+func joinEmailQueue(ctx context.Context, cli emailQueueService, conn model.EmailEventConnection, argv QueueJoinArg, rt joinRetry) (model.Response, *model.AppError) {
 	req, appErr := emailJoinRequest(cli, conn, argv)
 	if appErr != nil {
 		return nil, appErr
@@ -139,7 +141,7 @@ func joinEmailQueue(ctx context.Context, cli emailQueueService, conn model.Email
 }
 
 // emailJoinRequest validates the arguments and resolves the queue and the Sticky agent once.
-func emailJoinRequest(cli emailQueueService, conn model.EmailEventConnection, argv QueueParameters) (*cc.EmailJoinToQueueRequest, *model.AppError) {
+func emailJoinRequest(cli emailQueueService, conn model.EmailEventConnection, argv QueueJoinArg) (*cc.EmailJoinToQueueRequest, *model.AppError) {
 	priority, appErr := emailQueueNumber(argv.Priority, math.MaxInt32, "priority")
 	if appErr != nil {
 		return nil, appErr
@@ -201,7 +203,7 @@ func joinWithRequest(ctx context.Context, cli emailQueueJoiner, conn model.Email
 
 // storedFlowRequest settles a repeated JoinQueue by the stored route before any agent lookup;
 // nil, nil takes the usual path.
-func storedFlowRequest(ctx context.Context, routes routeStore, queues emailQueueFinder, conn model.EmailEventConnection, argv QueueParameters) (*cc.EmailJoinToQueueRequest, *model.AppError) {
+func storedFlowRequest(ctx context.Context, routes routeStore, queues emailQueueFinder, conn model.EmailEventConnection, argv QueueJoinArg) (*cc.EmailJoinToQueueRequest, *model.AppError) {
 	route, appErr := routes.Route(ctx, conn.EventId())
 	if appErr != nil {
 		return nil, model.NewAppError("Email.JoinQueue", "email_route.unavailable", nil, appErr.Error(), http.StatusServiceUnavailable)
