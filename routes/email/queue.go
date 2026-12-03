@@ -19,12 +19,14 @@ import (
 	"github.com/webitel/flow_manager/model"
 )
 
-type QueueParameters struct {
-	Queue struct {
-		Id   int32  `json:"id"`
-		Name string `json:"name"`
-	} `json:"queue"`
-	Priority any `json:"priority"`
+type Queue struct {
+	Id   int32  `json:"id"`
+	Name string `json:"name"`
+}
+
+type QueueJoinArg struct {
+	Queue    Queue `json:"queue"`
+	Priority any   `json:"priority"`
 	Agent    *struct {
 		Id        any     `json:"id"`
 		Extension *string `json:"extension"`
@@ -68,7 +70,7 @@ func (r *Router) joinQueue(ctx context.Context, scope *flow.Flow, conn model.Ema
 	}
 	defer func() { setJoinError(ctx, event, appErr) }()
 
-	var argv QueueParameters
+	var argv QueueJoinArg
 	if err := r.Decode(scope, args, &argv); err != nil {
 		return nil, err
 	}
@@ -110,7 +112,7 @@ func setJoinError(ctx context.Context, conn model.EmailConnection, appErr *model
 }
 
 // joinEmailQueue freezes routing values once before any transport retry.
-func joinEmailQueue(ctx context.Context, cli emailQueueService, conn model.EmailEventConnection, argv QueueParameters, rt joinRetry) (model.Response, *model.AppError) {
+func joinEmailQueue(ctx context.Context, cli emailQueueService, conn model.EmailEventConnection, argv QueueJoinArg, rt joinRetry) (model.Response, *model.AppError) {
 	priority, appErr := emailQueueNumber(argv.Priority, math.MaxInt32, "priority")
 	if appErr != nil {
 		return nil, appErr
