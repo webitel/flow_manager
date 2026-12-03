@@ -33,8 +33,6 @@ type Connection struct {
 	closeOnce sync.Once
 }
 
-var _ model.EmailEventConnection = (*Connection)(nil)
-
 // NewConnection needs an event with flow_id. ctx belongs to the server, so the
 // Flow outlives the worker.
 func NewConnection(ctx context.Context, nodeId string, event *InboundMessage, log *wlog.Logger) *Connection {
@@ -138,10 +136,6 @@ func (c *Connection) EventId() string {
 
 func (c *Connection) ThreadId() int64 {
 	return c.event.ThreadId
-}
-
-func (c *Connection) MessageId() int64 {
-	return c.event.MessageId
 }
 
 func (c *Connection) InitialFromAddress() string {

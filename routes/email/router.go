@@ -71,7 +71,7 @@ func (r *Router) Handle(emailConnection model.Connection) *model.AppError {
 
 // LaunchEmailEvent starts the Flow of an email-service event for the Inbox
 // worker; ctx bounds the schema load. The IMAP path keeps Handle.
-func (r *Router) LaunchEmailEvent(ctx context.Context, conn model.EmailEventConnection) *model.AppError {
+func (r *Router) LaunchEmailEvent(ctx context.Context, conn model.EmailConnection) *model.AppError {
 	s, err := r.fm.GetSchemaByIdContext(ctx, conn.DomainId(), conn.SchemaId())
 	if err != nil {
 		return err

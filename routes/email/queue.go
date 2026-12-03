@@ -34,6 +34,15 @@ type QueueJoinArg struct {
 	ExtraEmailCount bool `json:"extraEmailCount"`
 }
 
+// emailEventConnection is an EmailConnection started by an email-service event;
+// its ids come from the event, not from editable Flow variables.
+type emailEventConnection interface {
+	model.EmailConnection
+	EventId() string
+	ThreadId() int64
+	InitialFromAddress() string
+}
+
 type emailQueueJoiner interface {
 	EmailJoinToQueue(ctx context.Context, in *cc.EmailJoinToQueueRequest) (*cc.EmailJoinToQueueResponse, error)
 }
@@ -63,7 +72,7 @@ var defaultJoinRetry = joinRetry{
 }
 
 func (r *Router) joinQueue(ctx context.Context, scope *flow.Flow, conn model.EmailConnection, args interface{}) (res model.Response, appErr *model.AppError) {
-	event, ok := conn.(model.EmailEventConnection)
+	event, ok := conn.(emailEventConnection)
 	if !ok {
 		return nil, model.NewAppError("Email.JoinQueue", "email.join_queue.not_supported", nil,
 			"joinQueue needs a connection started by an email-service event", http.StatusBadRequest)
@@ -112,7 +121,7 @@ func setJoinError(ctx context.Context, conn model.EmailConnection, appErr *model
 }
 
 // joinEmailQueue freezes routing values once before any transport retry.
-func joinEmailQueue(ctx context.Context, cli emailQueueService, conn model.EmailEventConnection, argv QueueJoinArg, rt joinRetry) (model.Response, *model.AppError) {
+func joinEmailQueue(ctx context.Context, cli emailQueueService, conn emailEventConnection, argv QueueJoinArg, rt joinRetry) (model.Response, *model.AppError) {
 	priority, appErr := emailQueueNumber(argv.Priority, math.MaxInt32, "priority")
 	if appErr != nil {
 		return nil, appErr
