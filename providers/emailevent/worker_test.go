@@ -226,7 +226,7 @@ func TestWorkerPassesFallbackQueue(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			st := &settleStore{}
 			got := make(chan string, 1)
-			launcher := launcherFunc(func(_ context.Context, conn model.EmailEventConnection) *model.AppError {
+			launcher := launcherFunc(func(_ context.Context, conn model.EmailConnection) *model.AppError {
 				v, ok := conn.Get("cc_fallback_queue_id")
 				if !ok {
 					v = "<unset>"

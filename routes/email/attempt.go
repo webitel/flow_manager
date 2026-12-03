@@ -27,7 +27,7 @@ type emailAttemptCommander interface {
 }
 
 func (r *Router) postpone(ctx context.Context, scope *flow.Flow, conn model.EmailConnection, args interface{}) (model.Response, *model.AppError) {
-	event, ok := conn.(model.EmailEventConnection)
+	event, ok := conn.(emailEventConnection)
 	if !ok {
 		return nil, notEventConnection("Email.Postpone", "postpone")
 	}
@@ -41,7 +41,7 @@ func (r *Router) postpone(ctx context.Context, scope *flow.Flow, conn model.Emai
 }
 
 func (r *Router) resume(ctx context.Context, _ *flow.Flow, conn model.EmailConnection, _ interface{}) (model.Response, *model.AppError) {
-	event, ok := conn.(model.EmailEventConnection)
+	event, ok := conn.(emailEventConnection)
 	if !ok {
 		return nil, notEventConnection("Email.Resume", "resume")
 	}
@@ -50,7 +50,7 @@ func (r *Router) resume(ctx context.Context, _ *flow.Flow, conn model.EmailConne
 }
 
 // postponeEmailAttempt sends the Flow form: call_center finds the attempt and keys the command by the event.
-func postponeEmailAttempt(ctx context.Context, cli emailAttemptCommander, conn model.EmailEventConnection, argv PostponeParameters, rt joinRetry) (model.Response, *model.AppError) {
+func postponeEmailAttempt(ctx context.Context, cli emailAttemptCommander, conn emailEventConnection, argv PostponeParameters, rt joinRetry) (model.Response, *model.AppError) {
 	req := &cc.EmailAttemptPostponeRequest{
 		DomainId: conn.DomainId(),
 		ThreadId: conn.ThreadId(),
@@ -74,7 +74,7 @@ func postponeEmailAttempt(ctx context.Context, cli emailAttemptCommander, conn m
 	return setAttemptVariables(ctx, conn, "Email.Postpone", "email.postpone.", res)
 }
 
-func resumeEmailAttempt(ctx context.Context, cli emailAttemptCommander, conn model.EmailEventConnection, rt joinRetry) (model.Response, *model.AppError) {
+func resumeEmailAttempt(ctx context.Context, cli emailAttemptCommander, conn emailEventConnection, rt joinRetry) (model.Response, *model.AppError) {
 	req := &cc.ResumeAttemptRequest{
 		DomainId:     conn.DomainId(),
 		ThreadId:     conn.ThreadId(),
@@ -89,7 +89,7 @@ func resumeEmailAttempt(ctx context.Context, cli emailAttemptCommander, conn mod
 	return setAttemptVariables(ctx, conn, "Email.Resume", "email.resume.", res.GetEmail())
 }
 
-func setAttemptVariables(ctx context.Context, conn model.EmailEventConnection, where, prefix string, res *cc.EmailAttemptResponse) (model.Response, *model.AppError) {
+func setAttemptVariables(ctx context.Context, conn emailEventConnection, where, prefix string, res *cc.EmailAttemptResponse) (model.Response, *model.AppError) {
 	if res.GetAttemptId() <= 0 || res.GetState() == "" {
 		return nil, model.NewAppError(where, prefix+"invalid_response", nil,
 			fmt.Sprintf("call_center returned an invalid email attempt response: attempt_id=%d state=%q",

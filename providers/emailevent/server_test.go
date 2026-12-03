@@ -12,9 +12,9 @@ import (
 )
 
 // launcherFunc stands in for the email router.
-type launcherFunc func(ctx context.Context, conn model.EmailEventConnection) *model.AppError
+type launcherFunc func(ctx context.Context, conn model.EmailConnection) *model.AppError
 
-func (f launcherFunc) LaunchEmailEvent(ctx context.Context, conn model.EmailEventConnection) *model.AppError {
+func (f launcherFunc) LaunchEmailEvent(ctx context.Context, conn model.EmailConnection) *model.AppError {
 	return f(ctx, conn)
 }
 
@@ -137,7 +137,7 @@ func TestServerStopFinishesClaimedEvent(t *testing.T) {
 	s := newTestServer(t, st, 2*time.Second)
 
 	// The router: the Flow ends once accepted is recorded.
-	s.StartWorkers(launcherFunc(func(_ context.Context, conn model.EmailEventConnection) *model.AppError {
+	s.StartWorkers(launcherFunc(func(_ context.Context, conn model.EmailConnection) *model.AppError {
 		go func() {
 			<-st.release
 			conn.Close()

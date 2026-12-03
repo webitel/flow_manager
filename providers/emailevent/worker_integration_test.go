@@ -86,7 +86,7 @@ func TestWorkerRecordsLaunch(t *testing.T) {
 			}
 
 			// A router that answers like EmailRouter.LaunchEmailEvent.
-			launcher := launcherFunc(func(context.Context, model.EmailEventConnection) *model.AppError {
+			launcher := launcherFunc(func(context.Context, model.EmailConnection) *model.AppError {
 				if tt.launchErr != 0 {
 					return model.NewAppError("test", "test", nil, "launch", tt.launchErr)
 				}

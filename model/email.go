@@ -110,16 +110,6 @@ type EmailConnection interface {
 	Email() *Email
 }
 
-// EmailEventConnection is an EmailConnection started by an email-service event;
-// its ids come from the event, not from editable Flow variables.
-type EmailEventConnection interface {
-	EmailConnection
-	EventId() string
-	ThreadId() int64
-	MessageId() int64
-	InitialFromAddress() string
-}
-
 var emailRoutingAddress = regexp.MustCompile(`^[^[:space:]@<>(),;:"]+@[^[:space:]@<>(),;:"]+$`)
 
 // NormalizeEmailRoutingAddress matches the minimal address guard used by Email join.
@@ -134,7 +124,7 @@ func NormalizeEmailRoutingAddress(address string) string {
 // EmailEventLauncher starts the Flow of an email-service event; nil means its
 // goroutine runs, and conn is closed once flow.Route returns.
 type EmailEventLauncher interface {
-	LaunchEmailEvent(ctx context.Context, conn EmailEventConnection) *AppError
+	LaunchEmailEvent(ctx context.Context, conn EmailConnection) *AppError
 }
 
 type ReplyEmail struct {

@@ -35,6 +35,15 @@ type QueueJoinArg struct {
 	ExtraEmailCount bool `json:"extraEmailCount"`
 }
 
+// emailEventConnection is an EmailConnection started by an email-service event;
+// its ids come from the event, not from editable Flow variables.
+type emailEventConnection interface {
+	model.EmailConnection
+	EventId() string
+	ThreadId() int64
+	InitialFromAddress() string
+}
+
 type emailQueueJoiner interface {
 	EmailJoinToQueue(ctx context.Context, in *cc.EmailJoinToQueueRequest) (*cc.EmailJoinToQueueResponse, error)
 }
@@ -68,7 +77,7 @@ var defaultJoinRetry = joinRetry{
 }
 
 func (r *Router) joinQueue(ctx context.Context, scope *flow.Flow, conn model.EmailConnection, args interface{}) (res model.Response, appErr *model.AppError) {
-	event, ok := conn.(model.EmailEventConnection)
+	event, ok := conn.(emailEventConnection)
 	if !ok {
 		return nil, model.NewAppError("Email.JoinQueue", "email.join_queue.not_supported", nil,
 			"joinQueue needs a connection started by an email-service event", http.StatusBadRequest)
@@ -131,7 +140,7 @@ func setJoinError(ctx context.Context, conn model.EmailConnection, appErr *model
 }
 
 // joinEmailQueue freezes routing values once before any transport retry.
-func joinEmailQueue(ctx context.Context, cli emailQueueService, conn model.EmailEventConnection, argv QueueJoinArg, rt joinRetry) (model.Response, *model.AppError) {
+func joinEmailQueue(ctx context.Context, cli emailQueueService, conn emailEventConnection, argv QueueJoinArg, rt joinRetry) (model.Response, *model.AppError) {
 	req, appErr := emailJoinRequest(cli, conn, argv)
 	if appErr != nil {
 		return nil, appErr
@@ -141,7 +150,7 @@ func joinEmailQueue(ctx context.Context, cli emailQueueService, conn model.Email
 }
 
 // emailJoinRequest validates the arguments and resolves the queue and the Sticky agent once.
-func emailJoinRequest(cli emailQueueService, conn model.EmailEventConnection, argv QueueJoinArg) (*cc.EmailJoinToQueueRequest, *model.AppError) {
+func emailJoinRequest(cli emailQueueService, conn emailEventConnection, argv QueueJoinArg) (*cc.EmailJoinToQueueRequest, *model.AppError) {
 	priority, appErr := emailQueueNumber(argv.Priority, math.MaxInt32, "priority")
 	if appErr != nil {
 		return nil, appErr
@@ -192,7 +201,7 @@ func emailJoinRequest(cli emailQueueService, conn model.EmailEventConnection, ar
 }
 
 // joinWithRequest joins with a frozen request and stores the cc_* variables.
-func joinWithRequest(ctx context.Context, cli emailQueueJoiner, conn model.EmailEventConnection, req *cc.EmailJoinToQueueRequest, rt joinRetry) (model.Response, *model.AppError) {
+func joinWithRequest(ctx context.Context, cli emailQueueJoiner, conn emailEventConnection, req *cc.EmailJoinToQueueRequest, rt joinRetry) (model.Response, *model.AppError) {
 	res, err := callEmailJoin(ctx, cli, req, rt, conn.Log())
 	if err != nil {
 		return nil, joinError(err)
@@ -203,7 +212,7 @@ func joinWithRequest(ctx context.Context, cli emailQueueJoiner, conn model.Email
 
 // storedFlowRequest settles a repeated JoinQueue by the stored route before any agent lookup;
 // nil, nil takes the usual path.
-func storedFlowRequest(ctx context.Context, routes routeStore, queues emailQueueFinder, conn model.EmailEventConnection, argv QueueJoinArg) (*cc.EmailJoinToQueueRequest, *model.AppError) {
+func storedFlowRequest(ctx context.Context, routes routeStore, queues emailQueueFinder, conn emailEventConnection, argv QueueJoinArg) (*cc.EmailJoinToQueueRequest, *model.AppError) {
 	route, appErr := routes.Route(ctx, conn.EventId())
 	if appErr != nil {
 		return nil, model.NewAppError("Email.JoinQueue", "email_route.unavailable", nil, appErr.Error(), http.StatusServiceUnavailable)
@@ -307,7 +316,7 @@ const routeWriteTimeout = 5 * time.Second
 
 // joinEmailRoute writes the Flow intent before the join, so a late Flow cannot race the fallback;
 // handled is false for events without a tracked route, which join as before.
-func joinEmailRoute(ctx context.Context, routes routeStore, cli emailQueueJoiner, conn model.EmailEventConnection, req *cc.EmailJoinToQueueRequest, rt joinRetry) (bool, model.Response, *model.AppError) {
+func joinEmailRoute(ctx context.Context, routes routeStore, cli emailQueueJoiner, conn emailEventConnection, req *cc.EmailJoinToQueueRequest, rt joinRetry) (bool, model.Response, *model.AppError) {
 	queueId := req.QueueId
 	owner := conn.NodeId() + "/flow/" + model.NewId()
 	log := conn.Log().With(wlog.Int("queue_id", int(queueId)))
@@ -354,7 +363,7 @@ func joinEmailRoute(ctx context.Context, routes routeStore, cli emailQueueJoiner
 
 // joinFlowRoute joins the queue of the intent and records the outcome; an error that
 // may hide a join keeps the intent for the route watcher.
-func joinFlowRoute(ctx context.Context, routes routeStore, cli emailQueueJoiner, conn model.EmailEventConnection, owner string, req *cc.EmailJoinToQueueRequest, rt joinRetry, log *wlog.Logger) (model.Response, *model.AppError) {
+func joinFlowRoute(ctx context.Context, routes routeStore, cli emailQueueJoiner, conn emailEventConnection, owner string, req *cc.EmailJoinToQueueRequest, rt joinRetry, log *wlog.Logger) (model.Response, *model.AppError) {
 	res, err := callEmailJoin(ctx, cli, req, rt, conn.Log())
 
 	wctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), routeWriteTimeout)
@@ -407,7 +416,7 @@ func withQueue(req *cc.EmailJoinToQueueRequest, queueId int32) *cc.EmailJoinToQu
 }
 
 // setJoinVariables stores the cc_* variables of a valid join response.
-func setJoinVariables(ctx context.Context, conn model.EmailEventConnection, res *cc.EmailJoinToQueueResponse) (model.Response, *model.AppError) {
+func setJoinVariables(ctx context.Context, conn emailEventConnection, res *cc.EmailJoinToQueueResponse) (model.Response, *model.AppError) {
 	// Only positive attempt and queue ids count as a join.
 	if res.GetAttemptId() <= 0 || res.GetQueueId() <= 0 {
 		return nil, invalidJoinResponse(res)
