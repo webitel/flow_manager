@@ -10,6 +10,7 @@ import (
 	"github.com/webitel/engine/pkg/discovery"
 	"github.com/webitel/flow_manager/model"
 	"github.com/webitel/flow_manager/providers/fs/eventsocket"
+	"github.com/webitel/storage/pkg/sysurl"
 	"github.com/webitel/wlog"
 )
 
@@ -24,6 +25,7 @@ type Config struct {
 	Host           string
 	Port           int
 	RecordResample int
+	SysURL         *sysurl.Builder
 }
 
 type server struct {
@@ -37,7 +39,7 @@ type server struct {
 	log *wlog.Logger
 }
 
-func NewServer(cfg *Config) model.Server {
+func NewServer(cfg *Config) model.NetServer {
 	return &server{
 		cfg:             cfg,
 		didFinishListen: make(chan struct{}),
@@ -76,6 +78,10 @@ func (s *server) Start() *model.AppError {
 	s.listener = lis
 	go s.listen(lis)
 	return nil
+}
+
+func (s *server) Listener() net.Listener {
+	return s.listener
 }
 
 func (s *server) listen(lis net.Listener) {
@@ -154,6 +160,7 @@ func (s *server) handleConnection(c *eventsocket.Connection) {
 
 	connection := newConnection(c, e)
 	connection.resample = s.cfg.RecordResample
+	connection.sysurl = s.cfg.SysURL
 
 	defer func() {
 
