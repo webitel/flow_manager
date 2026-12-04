@@ -196,7 +196,8 @@ func callEmailJoin(ctx context.Context, cli emailQueueJoiner, req *cc.EmailJoinT
 	return callEmailRetry(ctx, cli.EmailJoinToQueue, req, rt, log, "email join to queue")
 }
 
-// callEmailRetry repeats the same request on transient errors; call_center deduplicates it by email_event_id.
+// callEmailRetry repeats the same request on transient errors; call_center deduplicates postpone
+// and resume by email_event_id, while a repeated join gets the active attempt (see joinRetry).
 func callEmailRetry[Req, Res any](ctx context.Context, call func(context.Context, Req) (Res, error), req Req, rt joinRetry, log *wlog.Logger, what string) (Res, error) {
 	ctx, cancel := context.WithTimeout(ctx, rt.budget)
 	defer cancel()
