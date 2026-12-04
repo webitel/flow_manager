@@ -3,15 +3,21 @@ package app
 import (
 	"context"
 	"fmt"
+	"log/slog"
 	"time"
 
 	"go.opentelemetry.io/otel/sdk/resource"
 	semconv "go.opentelemetry.io/otel/semconv/v1.26.0"
 
-	"github.com/webitel/engine/pkg/presign"
 	"github.com/webitel/engine/pkg/wbt"
+	"github.com/webitel/storage/pkg/sysurl"
+	"github.com/webitel/webitel-go-kit/infra/health"
+	healthhttp "github.com/webitel/webitel-go-kit/infra/health/http"
+	"github.com/webitel/webitel-go-kit/infra/health/sdnotify"
 	"github.com/webitel/webitel-go-kit/infra/httpproxy"
+	otelhealth "github.com/webitel/webitel-go-kit/infra/otel/instrumentation/health"
 	otelsdk "github.com/webitel/webitel-go-kit/infra/otel/sdk"
+	"github.com/webitel/webitel-go-kit/pkg/presign"
 	"github.com/webitel/wlog"
 
 	"github.com/webitel/flow_manager/app/bots_client"
@@ -28,7 +34,6 @@ import (
 	"github.com/webitel/flow_manager/providers/emailevent"
 	"github.com/webitel/flow_manager/providers/fs"
 	"github.com/webitel/flow_manager/providers/grpc"
-	"github.com/webitel/flow_manager/providers/http"
 	"github.com/webitel/flow_manager/providers/im"
 	"github.com/webitel/flow_manager/store"
 	"github.com/webitel/flow_manager/store/cachelayer"
@@ -39,6 +44,7 @@ import (
 	_ "github.com/webitel/webitel-go-kit/infra/otel/sdk/log/otlp"
 	_ "github.com/webitel/webitel-go-kit/infra/otel/sdk/log/stdout"
 	_ "github.com/webitel/webitel-go-kit/infra/otel/sdk/metric/otlp"
+	_ "github.com/webitel/webitel-go-kit/infra/otel/sdk/metric/prometheus"
 	_ "github.com/webitel/webitel-go-kit/infra/otel/sdk/metric/stdout"
 	_ "github.com/webitel/webitel-go-kit/infra/otel/sdk/trace/otlp"
 	_ "github.com/webitel/webitel-go-kit/infra/otel/sdk/trace/stdout"
@@ -52,11 +58,11 @@ type FlowManager struct {
 	Store         store.Store
 	ExternalStore *cachelayer.ExternalStoreManager
 
-	grpcServer    model.Server
+	grpcServer    model.NetServer
 	mailServer    model.Server
-	eslServer     model.Server
+	eslServer     model.NetServer
 	channelServer model.Server
-	httpServer    model.Server
+	httpServer    model.NetServer
 	imServer      model.Server
 	// emailEventServer is nil unless email_events is enabled.
 	emailEventServer model.Server
@@ -105,6 +111,7 @@ type FlowManager struct {
 	ctx              context.Context
 	otelShutdownFunc otelsdk.ShutdownFunc
 	cbr              *CallbackResolver
+	health           *health.Registry
 }
 
 func NewFlowManager() (outApp *FlowManager, outErr error) {
@@ -121,10 +128,6 @@ func NewFlowManager() (outApp *FlowManager, outErr error) {
 		stopped:     make(chan struct{}),
 		ctx:         context.Background(),
 		cbr:         NewCallbackResolver(),
-	}
-
-	if config.ExternalSql {
-		fm.ExternalStore = cachelayer.NewExternalStoreManager()
 	}
 
 	logConfig := &wlog.LoggerConfiguration{
@@ -165,10 +168,44 @@ func NewFlowManager() (outApp *FlowManager, outErr error) {
 	wlog.RedirectStdLog(fm.log)
 	wlog.InitGlobalLogger(fm.log)
 
+	slogLog := slog.New(wlog.NewSlogHandler(fm.log))
+
+	var healthMetrics *otelhealth.Transport
+	if config.Log.Otel {
+		healthMetrics = otelhealth.NewTransport()
+	}
+
+	fm.health = health.New(health.DefaultConfig(), slogLog,
+		health.WithTransport(sdnotify.New(
+			sdnotify.WithLogger(slogLog),
+			sdnotify.WithStartTimeout(time.Duration(config.Health.StartTimeout)*time.Second),
+		)),
+		health.WithTransport(healthhttp.NewServer(config.Health.Address, healthhttp.WithLogger(slogLog))),
+		health.WithTransport(healthMetrics),
+	)
+	if err := fm.health.Start(fm.ctx); err != nil {
+		return nil, fmt.Errorf("unable to start health registry: %w", err)
+	}
+
+	if config.ExternalSQLSettings.Enabled {
+		opts := []cachelayer.ExternalStoreManagerOption{
+			cachelayer.WithWriteOperationsEnabled(config.ExternalSQLSettings.SQLiteWriteEnabled),
+			cachelayer.WithLogger(fm.log.With(wlog.Namespace("external_sql"))),
+		}
+
+		if err := config.ExternalSQLSettings.Prepare(); err != nil {
+			fm.log.Warn("sqlite is disabled: invalid sandbox directory", wlog.Err(err))
+		} else {
+			opts = append(opts, cachelayer.WithSQLiteSandboxDir(config.ExternalSQLSettings.SQLiteSandboxRootDirectory))
+		}
+
+		fm.ExternalStore = cachelayer.NewExternalStoreManager(opts...)
+	}
+
 	// Bind http.DefaultTransport to the proxy manager before any outbound
 	// client is built, so every default-transport call site follows the
 	// watched proxy settings without a restart.
-	fm.ProxyManager = httpproxy.NewManager(httpproxy.WithLogger(newSlogLogger(fm.log)))
+	fm.ProxyManager = httpproxy.NewManager(httpproxy.WithLogger(slogLog))
 	if err := fm.ProxyManager.HookDefaultTransport(); err != nil {
 		return nil, err
 	}
@@ -193,12 +230,20 @@ func NewFlowManager() (outApp *FlowManager, outErr error) {
 	wlog.Info(fmt.Sprintf("version: %s", Version()))
 	wlog.Info("server is initializing...")
 
-	fm.Store = store.NewLayeredStore(sqlstore.NewSqlSupplier(fm.Config().SqlSettings))
+	// failfast: load sqlstore/cryptostore environment configuration
+	if err = sqlstore.CryptoInit(); err != nil {
+		// wlog.Error("crypto: configuration failed", wlog.Err(err))
+		return nil, err
+	}
+
+	sqlSupplier := sqlstore.NewSqlSupplier(fm.Config().SqlSettings)
+	fm.Store = store.NewLayeredStore(sqlSupplier)
 
 	fm.cluster = NewCluster(fm)
 
 	fm.cacheStore = map[CacheType]cachelayer.CacheStore{}
 	fm.cacheStore[Memory] = cachelayer.NewMemoryCache(&cachelayer.MemoryCacheConfig{Size: 10000, DefaultExpiry: 10000})
+	var redisCache *cachelayer.RedisCache
 	if config.RedisSettings.IsValid() {
 		storage, err := cachelayer.NewRedisCache(config.RedisSettings.Host, config.RedisSettings.Port, config.RedisSettings.Password, config.RedisSettings.Database)
 		if err != nil {
@@ -206,6 +251,7 @@ func NewFlowManager() (outApp *FlowManager, outErr error) {
 			return outApp, outErr
 		}
 		fm.cacheStore[Redis] = storage
+		redisCache = storage
 	}
 	fm.chatManager = grpc.NewChatManager()
 
@@ -235,11 +281,21 @@ func NewFlowManager() (outApp *FlowManager, outErr error) {
 		return nil, outErr
 	}
 
+	mac, err := presign.NewMAC()
+	if err != nil {
+		return nil, fmt.Errorf("sys url signer: %w", err)
+	}
+	sysURL, err := sysurl.NewBuilder(mac)
+	if err != nil {
+		return nil, err
+	}
+
 	fm.grpcServer = grpcSrv
 	fm.eslServer = fs.NewServer(&fs.Config{
 		Host:           fm.Config().Esl.Host,
 		Port:           fm.Config().Esl.Port,
 		RecordResample: fm.Config().Record.Sample,
+		SysURL:         sysURL,
 	})
 	fm.mailServer = email.New(fm.storage, fm.Store.Email(), fm.Config().DebugImap)
 	if config.EmailEvents.Enabled {
@@ -250,6 +306,7 @@ func NewFlowManager() (outApp *FlowManager, outErr error) {
 		fm.emailEventServer = srv
 	}
 	fm.eventQueue = mq.NewMQ(rabbit.NewRabbitMQ(fm.Config().MQSettings, fm.id))
+	go fm.listenSystemSettingsEvents(fm.eventQueue.ConsumeSystemSettingsEvents())
 	fm.channelServer = channel.New(fm.eventQueue.ConsumeExec())
 
 	t, err := LoadTlsCreds(config.Tls)
@@ -265,13 +322,20 @@ func NewFlowManager() (outApp *FlowManager, outErr error) {
 		fm.Store.Session(),
 	)
 
-	if len(fm.Config().WebHook.Addr) > 1 {
-		fm.httpServer = http.NewServer(fm, fm.Config().WebHook.Addr)
-	}
-
 	if err := fm.RegisterServers(); err != nil {
 		outErr = err
 		return outApp, outErr
+	}
+
+	fm.health.Critical(health.SystemGRPC, health.ListenerCheck(fm.grpcServer.Listener()))
+	fm.health.Critical("esl", health.ListenerCheck(fm.eslServer.Listener()))
+	if fm.httpServer != nil {
+		fm.health.Critical(health.SystemHTTP, health.ListenerCheck(fm.httpServer.Listener()))
+	}
+	fm.health.Informational(health.SystemPostgreSQL, sqlSupplier.Ping)
+	fm.health.Informational(health.SystemRabbitMQ, fm.eventQueue.Ping)
+	if redisCache != nil {
+		fm.health.Informational(health.SystemRedis, redisCache.Ping)
 	}
 
 	if err = fm.cluster.Start(); err != nil {
@@ -290,7 +354,7 @@ func NewFlowManager() (outApp *FlowManager, outErr error) {
 	}
 
 	if config.PreSignedCertificateLocation != "" {
-		if fm.cert, err = presign.NewPreSigned(config.PreSignedCertificateLocation); err != nil {
+		if fm.cert, err = presign.NewPreSignChain(config.PreSignedCertificateLocation); err != nil {
 			return nil, err
 		}
 	}
@@ -327,6 +391,17 @@ func NewFlowManager() (outApp *FlowManager, outErr error) {
 
 func (f *FlowManager) Shutdown() {
 	wlog.Info("stopping Server...")
+
+	if f.health != nil {
+		ctx, cancel := context.WithTimeout(context.Background(),
+			time.Duration(f.Config().Health.StopTimeout)*time.Second)
+
+		if err := f.health.Shutdown(ctx); err != nil {
+			f.log.Error(fmt.Sprintf("health shutdown: %s", err.Error()), wlog.Err(err))
+		}
+
+		cancel()
+	}
 
 	// Email Flows still need the listener, discovery and call_center to finish.
 	if f.emailEventServer != nil {
