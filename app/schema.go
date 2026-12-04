@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"net/http"
+	"time"
 
 	"golang.org/x/sync/singleflight"
 
@@ -75,26 +76,48 @@ func (f *FlowManager) GetSchemaById(domainId int64, id int) (*model.Schema, *mod
 	return f.GetSchema(domainId, id, res.(int64))
 }
 
-// GetSchemaByIdContext reads with the ctx of its own caller, without the shared
-// singleflight, and keeps the schema cache.
+// schemaLoadTimeout bounds a schema read shared by GetSchemaByIdContext callers.
+const schemaLoadTimeout = 10 * time.Second
+
+// GetSchemaByIdContext shares one read per schema between concurrent callers and
+// keeps the schema cache. The read has its own timeout, so a cancelled caller
+// stops waiting without failing the others.
 func (f *FlowManager) GetSchemaByIdContext(ctx context.Context, domainId int64, id int) (*model.Schema, *model.AppError) {
-	updatedAt, err := f.Store.Schema().GetUpdatedAt(ctx, domainId, id)
-	if err != nil {
-		return nil, err
-	}
-	if v, ok := f.schemaCache.Get(id); ok {
-		if schema := v.(*model.Schema); schema.UpdatedAt == updatedAt {
-			return schema, nil
+	ch := requestGroup.DoChan(fmt.Sprintf("GetSchemaByIdContext-%d-%d", domainId, id), func() (interface{}, error) {
+		ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), schemaLoadTimeout)
+		defer cancel()
+
+		updatedAt, err := f.Store.Schema().GetUpdatedAt(ctx, domainId, id)
+		if err != nil {
+			return nil, err
 		}
-	}
+		if v, ok := f.schemaCache.Get(id); ok {
+			if schema := v.(*model.Schema); schema.UpdatedAt == updatedAt {
+				return schema, nil
+			}
+		}
 
-	schema, err := f.Store.Schema().Get(ctx, domainId, id)
-	if err != nil {
-		return nil, err
-	}
-	f.schemaCache.AddWithDefaultExpires(id, schema)
+		schema, err := f.Store.Schema().Get(ctx, domainId, id)
+		if err != nil {
+			return nil, err
+		}
+		f.schemaCache.AddWithDefaultExpires(id, schema)
 
-	return schema, nil
+		return schema, nil
+	})
+
+	select {
+	case <-ctx.Done():
+		return nil, model.NewAppError("App", "app.get_schema_by_id.app_err", nil, ctx.Err().Error(), http.StatusInternalServerError)
+	case res := <-ch:
+		if res.Err != nil {
+			if appErr, ok := res.Err.(*model.AppError); ok {
+				return nil, appErr
+			}
+			return nil, model.NewAppError("App", "app.get_schema_by_id.app_err", nil, res.Err.Error(), http.StatusInternalServerError)
+		}
+		return res.Val.(*model.Schema), nil
+	}
 }
 
 func (f *FlowManager) SearchTransferredRouting(domainId int64, schemaId int) (*model.Routing, *model.AppError) {
