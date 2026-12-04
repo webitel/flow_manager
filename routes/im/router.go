@@ -129,26 +129,9 @@ func (r *Router) runSchema(conn model.Connection, conv Dialog, shId int, ctx con
 		}
 	}
 
-	// Guard проти гонки: Break/Stop (client_leave) міг виставити terminating саме
-	// коли перевірялася умова циклу (IsSuspended()==false, але не природний кінець).
-	// Без цього ми б помилково виконали Complete/ResumeParent на leave і воскресили
-	// джерельну схему.
-	if conv.IsTerminating() {
+	if !finishNaturally(conv) {
 		return nil
 	}
-
-	// Природний кінець схеми → pop зі стека контролю. Complete шлемо лише для
-	// пушнутих (вкладених) схем; owner/стартова не комплітиться на боці
-	// thread-service, тож зайвий виклик пропускаємо.
-	if conv.IsNested() {
-		if id := conv.CompleteId(); id != "" {
-			conv.Complete(id)
-		}
-	}
-
-	// Локально повертаємо контроль на призупинену джерельну схему (якщо ця була
-	// пушнута над нею). Ідемпотентно з майбутнім grant від thread-service.
-	conv.ResumeParent()
 
 	if d, err := i.TriggerScope(flow.TriggerDisconnected); err == nil {
 		ctxDisc, cancel := context.WithDeadline(context.Background(), time.Now().Add(10*time.Second))
@@ -158,6 +141,32 @@ func (r *Router) runSchema(conn model.Connection, conv Dialog, shId int, ctx con
 	}
 
 	return nil
+}
+
+// finishNaturally handles the natural end of a schema run. It returns false, doing nothing,
+// when the dialog was terminated meanwhile.
+func finishNaturally(conv Dialog) bool {
+	// Guard проти гонки: Break/Stop (client_leave) міг виставити terminating саме
+	// коли перевірялася умова циклу (IsSuspended()==false, але не природний кінець).
+	// Без цього ми б помилково виконали Complete/ResumeParent на leave і воскресили
+	// джерельну схему.
+	if conv.IsTerminating() {
+		return false
+	}
+
+	conv.MarkCompleted()
+
+	// Природний кінець схеми → pop зі стека контролю. Для owner-бота
+	// thread-service робить CompleteBotControl no-op.
+	if id := conv.CompleteId(); id != "" {
+		conv.Complete(id)
+	}
+
+	// Локально повертаємо контроль на призупинену джерельну схему (якщо ця була
+	// пушнута над нею). Ідемпотентно з майбутнім grant від thread-service.
+	conv.ResumeParent()
+
+	return true
 }
 
 func (r *Router) Decode(scope *flow.Flow, in, out any) *model.AppError {

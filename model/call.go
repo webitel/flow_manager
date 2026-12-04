@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"net/url"
 	"strconv"
 
 	"github.com/webitel/wlog"
@@ -37,6 +38,8 @@ const (
 	IMExchange         = "im_delivery.broadcast"
 	CallCenterExchange = "callcenter"
 	CallCenterPrefix   = "workflow-cc"
+	EventExchange      = "event"
+	SysSettingsPrefix  = "workflow-system-settings"
 )
 
 const (
@@ -561,8 +564,8 @@ type Call interface {
 	Conference(ctx context.Context, name, profile, pin string, tags []string) (Response, *AppError)
 	RecordFile(ctx context.Context, name, format string, maxSec, silenceThresh, silenceHits int) (Response, *AppError)
 	SendFileToAi(ctx context.Context, url string, m map[string]string, format string, maxSec, silenceThresh, silenceHits int) (Response, *AppError)
-	RecordSession(ctx context.Context, name, format string, minSec int, stereo, bridged, followTransfer bool) (Response, *AppError)
-	RecordSessionStop(ctx context.Context, name, format string) (Response, *AppError)
+	RecordSession(ctx context.Context, args *RecordSessionArgs) (Response, *AppError)
+	RecordSessionStop(ctx context.Context, pathVar string) (Response, *AppError)
 	Export(ctx context.Context, vars []string) (Response, *AppError)
 	FlushDTMF(ctx context.Context) (Response, *AppError)
 	StartDTMF(ctx context.Context) (Response, *AppError)
@@ -576,8 +579,8 @@ type Call interface {
 	PushSpeechMessage(msg SpeechMessage)
 	SpeechMessages(limit int) []SpeechMessage
 
-	TTS(ctx context.Context, path string, tts TTSSettings, digits *PlaybackDigits, timeout int) (Response, *AppError)
-	TTSOpus(ctx context.Context, path string, digits *PlaybackDigits, timeout int) (Response, *AppError)
+	TTS(ctx context.Context, provider string, params url.Values, tts TTSSettings, digits *PlaybackDigits, timeout int) (Response, *AppError)
+	TTSOpus(ctx context.Context, provider string, params url.Values, digits *PlaybackDigits, timeout int) (Response, *AppError)
 
 	Redirect(ctx context.Context, uri []string) (Response, *AppError)
 	SetSounds(ctx context.Context, lang, voice string) (Response, *AppError)
@@ -739,4 +742,15 @@ type PlaybackArgs struct {
 	Terminator string          `json:"terminator" def:"#"`
 	GetDigits  *PlaybackDigits `json:"getDigits"`
 	GetSpeech  *GetSpeech      `json:"getSpeech"`
+}
+
+type RecordSessionArgs struct {
+	Name           string
+	Format         string
+	MinSec         int
+	Stereo         bool
+	Bridged        bool
+	FollowTransfer bool
+	Force          bool
+	PathVar        string
 }
