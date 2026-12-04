@@ -71,7 +71,7 @@ func (a *ExternalSQLArgs) Validate() *model.AppError {
 
 func (r *router) SQLHandler(ctx context.Context, scope *Flow, conn model.Connection, args any) (model.Response, *model.AppError) {
 	req := ExternalSQLArgs{}
-	if err := scope.DecodeSrc(args, req); err != nil {
+	if err := scope.DecodeSrc(args, &req); err != nil {
 		return nil, err
 	}
 
