@@ -28,11 +28,19 @@ func (s *SqlEmailEventStore) Insert(ctx context.Context, e *model.EmailEvent) (b
 	res, err := s.GetMaster().WithContext(ctx).Exec(`insert into flow.email_event as inbox (
     event_id, domain_id, event_type, schema_version, thread_id, message_id, flow_id, payload
 )
-values ($1, $2, $3, $4, $5, $6, $7, $8::jsonb)
+values (:EventId, :DomainId, :EventType, :SchemaVersion, :ThreadId, :MessageId, :FlowId, :Payload::jsonb)
 on conflict (event_id) do update
 set state = 'pending', attempts = 0, next_attempt_at = now(), last_error = null, updated_at = now()
-where inbox.state = 'failed'`,
-		e.EventId, e.DomainId, e.EventType, e.SchemaVersion, e.ThreadId, e.MessageId, e.FlowId, string(e.Payload))
+where inbox.state = 'failed'`, map[string]any{
+		"EventId":       e.EventId,
+		"DomainId":      e.DomainId,
+		"EventType":     e.EventType,
+		"SchemaVersion": e.SchemaVersion,
+		"ThreadId":      e.ThreadId,
+		"MessageId":     e.MessageId,
+		"FlowId":        e.FlowId,
+		"Payload":       string(e.Payload),
+	})
 
 	affected, appErr := emailEventAffected("SqlEmailEventStore.Insert", res, err)
 
@@ -59,6 +67,7 @@ func (s *SqlEmailEventStore) Claim(ctx context.Context, owner string, lease time
 		payload string
 	)
 
+	// QueryRow takes $N: gorp expands named parameters only in Exec and Select*.
 	err := s.GetMaster().WithContext(ctx).QueryRow(`with due as (
     select event_id from flow.email_event
     where state = 'pending' and next_attempt_at <= now()
@@ -96,10 +105,12 @@ func (s *SqlEmailEventStore) MarkAccepted(ctx context.Context, owner, eventId st
 	const where = "SqlEmailEventStore.MarkAccepted"
 	db := s.GetMaster().WithContext(ctx)
 	res, err := db.Exec(`update flow.email_event
-set state = 'accepted', accepted_at = now(), accepted_by = $2, locked_by = null,
+set state = 'accepted', accepted_at = now(), accepted_by = :Owner, locked_by = null,
     locked_until = null, last_error = null, payload = null, updated_at = now()
-where event_id = $1 and state = 'processing' and locked_by = $2`,
-		eventId, owner)
+where event_id = :EventId and state = 'processing' and locked_by = :Owner`, map[string]any{
+		"EventId": eventId,
+		"Owner":   owner,
+	})
 
 	affected, appErr := emailEventAffected(where, res, err)
 	if appErr != nil {
@@ -128,11 +139,16 @@ where event_id = $1 and state = 'processing' and locked_by = $2`,
 func (s *SqlEmailEventStore) Release(ctx context.Context, owner, eventId, reason string, delay time.Duration) (bool, *model.AppError) {
 	// Times are counted on the database clock, which Claim compares with.
 	res, err := s.GetMaster().WithContext(ctx).Exec(`update flow.email_event
-set state = 'pending', attempts = attempts + 1, last_error = left($3, $5),
-    next_attempt_at = now() + $4 * interval '1 millisecond',
+set state = 'pending', attempts = attempts + 1, last_error = left(:Reason, :ErrorLimit),
+    next_attempt_at = now() + :DelayMs * interval '1 millisecond',
     locked_by = null, locked_until = null, updated_at = now()
-where event_id = $1 and state = 'processing' and locked_by = $2`,
-		eventId, owner, reason, delay.Milliseconds(), lastErrorLimit)
+where event_id = :EventId and state = 'processing' and locked_by = :Owner`, map[string]any{
+		"EventId":    eventId,
+		"Owner":      owner,
+		"Reason":     reason,
+		"DelayMs":    delay.Milliseconds(),
+		"ErrorLimit": lastErrorLimit,
+	})
 
 	affected, appErr := emailEventAffected("SqlEmailEventStore.Release", res, err)
 
@@ -141,10 +157,14 @@ where event_id = $1 and state = 'processing' and locked_by = $2`,
 
 func (s *SqlEmailEventStore) MarkFailed(ctx context.Context, owner, eventId, reason string) (bool, *model.AppError) {
 	res, err := s.GetMaster().WithContext(ctx).Exec(`update flow.email_event
-set state = 'failed', attempts = attempts + 1, last_error = left($3, $4),
+set state = 'failed', attempts = attempts + 1, last_error = left(:Reason, :ErrorLimit),
     locked_by = null, locked_until = null, updated_at = now()
-where event_id = $1 and state = 'processing' and locked_by = $2`,
-		eventId, owner, reason, lastErrorLimit)
+where event_id = :EventId and state = 'processing' and locked_by = :Owner`, map[string]any{
+		"EventId":    eventId,
+		"Owner":      owner,
+		"Reason":     reason,
+		"ErrorLimit": lastErrorLimit,
+	})
 
 	affected, appErr := emailEventAffected("SqlEmailEventStore.MarkFailed", res, err)
 
@@ -156,11 +176,14 @@ func (s *SqlEmailEventStore) DeleteAcceptedBefore(ctx context.Context, age time.
 	res, err := s.GetMaster().WithContext(ctx).Exec(`delete from flow.email_event
 where event_id in (
     select event_id from flow.email_event
-    where state = 'accepted' and accepted_at < now() - $1 * interval '1 millisecond'
+    where state = 'accepted' and accepted_at < now() - :AgeMs * interval '1 millisecond'
     order by accepted_at, event_id
-    limit $2
+    limit :Limit
     for update skip locked
-)`, age.Milliseconds(), limit)
+)`, map[string]any{
+		"AgeMs": age.Milliseconds(),
+		"Limit": limit,
+	})
 
 	return emailEventAffected("SqlEmailEventStore.DeleteAcceptedBefore", res, err)
 }
@@ -169,11 +192,14 @@ func (s *SqlEmailEventStore) DeleteFailedBefore(ctx context.Context, age time.Du
 	res, err := s.GetMaster().WithContext(ctx).Exec(`delete from flow.email_event
 where event_id in (
     select event_id from flow.email_event
-    where state = 'failed' and updated_at < now() - $1 * interval '1 millisecond'
+    where state = 'failed' and updated_at < now() - :AgeMs * interval '1 millisecond'
     order by updated_at, event_id
-    limit $2
+    limit :Limit
     for update skip locked
-)`, age.Milliseconds(), limit)
+)`, map[string]any{
+		"AgeMs": age.Milliseconds(),
+		"Limit": limit,
+	})
 
 	return emailEventAffected("SqlEmailEventStore.DeleteFailedBefore", res, err)
 }
