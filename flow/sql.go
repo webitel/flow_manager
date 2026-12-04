@@ -2,27 +2,12 @@ package flow
 
 import (
 	"context"
-	"fmt"
 	"net/http"
 	"strings"
 	"time"
 
 	"github.com/webitel/flow_manager/model"
 )
-
-const (
-	Postgres string = "postgres"
-	MySQL    string = "mysql"
-	SQLite   string = "sqlite"
-	SQLite3  string = "sqlite3"
-)
-
-var supportedDrivers = map[string]struct{}{
-	Postgres: {},
-	MySQL:    {},
-	SQLite3:  {},
-	SQLite:   {},
-}
 
 const defaultExternalSQLTimeout int = 1000
 
@@ -34,26 +19,13 @@ type ExternalSQLArgs struct {
 	Timeout int    `json:"timeout"`
 }
 
-func DefaultExternalSQLArgs() *ExternalSQLArgs {
-	return &ExternalSQLArgs{Timeout: defaultExternalSQLTimeout}
-}
-
 func (a *ExternalSQLArgs) QueryTimeout() time.Duration {
-	return time.Duration(a.Timeout) * time.Millisecond
-}
-
-func (a *ExternalSQLArgs) Normalize() *ExternalSQLArgs {
-	if a == nil {
-		return a
+	tm := a.Timeout
+	if tm <= 0 {
+		tm = defaultExternalSQLTimeout
 	}
 
-	a.Driver = strings.TrimSpace(strings.ToLower(a.Driver))
-
-	if a.Timeout <= 0 {
-		a.Timeout = defaultExternalSQLTimeout
-	}
-
-	return a
+	return time.Duration(tm) * time.Millisecond
 }
 
 func (a *ExternalSQLArgs) Validate() *model.AppError {
@@ -68,10 +40,10 @@ func (a *ExternalSQLArgs) Validate() *model.AppError {
 	// find global variables + local
 	if compileVars.MatchString(a.Query) {
 		return model.NewAppError(
-			"Prepare",
-			"flow.sql_args.prepare.variables_usage",
+			"Flow.SQL",
+			"flow.app.sql.valid.query_variables",
 			nil,
-			"sql: query contains raw variables pattern",
+			"sql: variables are not allowed in query, pass them via params with placeholders",
 			http.StatusBadRequest,
 		)
 	}
@@ -80,34 +52,14 @@ func (a *ExternalSQLArgs) Validate() *model.AppError {
 		return ErrorRequiredParameter("sql", "driver")
 	}
 
-	if _, ok := supportedDrivers[a.Driver]; !ok {
-		return model.NewAppError(
-			"Validate",
-			"flow.sql_args.validate.driver",
-			nil,
-			fmt.Sprintf("sql: currently unsupported driver %q", a.Driver),
-			http.StatusBadRequest,
-		)
-	}
-
-	if compileVars.MatchString(a.Driver) {
-		return model.NewAppError(
-			"Validate",
-			"flow.sql_args.validate.driver.local_variables",
-			nil,
-			"sql: local variables usage in driver is unsupported",
-			http.StatusBadRequest,
-		)
-	}
-
 	if strings.TrimSpace(a.DSN) == "" {
 		return ErrorRequiredParameter("sql", "dsn")
 	}
 
 	if compileVars.MatchString(a.DSN) {
 		return model.NewAppError(
-			"Validate",
-			"flow.sql_args.dsn.local_variables",
+			"Flow.SQL",
+			"flow.app.sql.valid.dsn_variables",
 			nil,
 			"sql: local variables usage in dsn is unsupported",
 			http.StatusBadRequest,
@@ -117,20 +69,16 @@ func (a *ExternalSQLArgs) Validate() *model.AppError {
 	return nil
 }
 
-func (a *ExternalSQLArgs) Prepare(fn func(string) string) *ExternalSQLArgs {
-	a.DSN = fn(a.DSN)
-	a.Driver = fn(a.Driver)
-
-	return a
-}
-
 func (r *router) SQLHandler(ctx context.Context, scope *Flow, conn model.Connection, args any) (model.Response, *model.AppError) {
-	req := DefaultExternalSQLArgs()
+	req := ExternalSQLArgs{}
 	if err := scope.DecodeSrc(args, req); err != nil {
 		return nil, err
 	}
 
-	if err := req.Prepare(scope.parseGlobalVariables).Normalize().Validate(); err != nil {
+	req.DSN = scope.parseGlobalVariables(req.DSN)
+	req.Driver = scope.parseGlobalVariables(req.Driver)
+
+	if err := req.Validate(); err != nil {
 		return nil, err
 	}
 
