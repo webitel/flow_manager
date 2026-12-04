@@ -8,6 +8,7 @@ import (
 	"math"
 	"math/big"
 	"os"
+	"regexp"
 	"strings"
 	"time"
 
@@ -107,6 +108,17 @@ type EmailConnection interface {
 	SchemaId() int
 	Reply(text string) (*Email, *AppError)
 	Email() *Email
+}
+
+var emailRoutingAddress = regexp.MustCompile(`^[^[:space:]@<>(),;:"]+@[^[:space:]@<>(),;:"]+$`)
+
+// NormalizeEmailRoutingAddress matches the minimal address guard used by Email join.
+func NormalizeEmailRoutingAddress(address string) string {
+	address = strings.ToLower(strings.TrimSpace(address))
+	if !emailRoutingAddress.MatchString(address) {
+		return ""
+	}
+	return address
 }
 
 // EmailEventLauncher starts the Flow of an email-service event; nil means its
