@@ -33,9 +33,10 @@ distribution is enabled, `call_center` assigns the attempt asynchronously; the
 Flow neither waits for an agent nor receives queue events.
 
 The Thread and `email_event_id` come from the event, never from Flow variables.
-`call_center` keeps one active attempt per Thread and one result per event, so a
-Flow started twice for the same event, or another email of a Thread that is
-already queued, creates no second attempt and moves no queue.
+`call_center` keeps one active attempt per Thread, so a Flow started twice for
+the same event, or another email of a Thread that is already queued, creates no
+second attempt and moves no queue while that attempt is active; a join after it
+has ended queues the Thread again.
 
 On success the Flow gets `cc_attempt_id` and `cc_queue_id` (the queue of the
 attempt, which may differ from the requested one); an attempt of a repeated
