@@ -53,8 +53,8 @@ type emailQueueService interface {
 	GetAgentIdByExtension(domainId int64, extension string) (*int32, *model.AppError)
 }
 
-// joinRetry bounds retries of transient call_center errors; the join is idempotent
-// by email_event_id, so a retry after a lost reply is safe.
+// joinRetry bounds retries of transient call_center errors; after a lost reply a retry
+// gets the active attempt of the Thread, or a new one if that attempt has already ended.
 type joinRetry struct {
 	attempts    int
 	callTimeout time.Duration
