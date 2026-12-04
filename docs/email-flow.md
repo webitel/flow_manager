@@ -88,7 +88,8 @@ from the wake-up. Call it as early as possible: what counts is the intent
   `email_route.window_closed` and does not call `call_center`. A second
   `joinQueue` to another queue while the first one runs fails with
   `email_route.queue_conflict`; repeating the same queue, or any `joinQueue`
-  after the Flow's own route, answers again with the same attempt. These
+  after the Flow's own route, answers with the active attempt of the Thread, or
+  a new one if that attempt has already ended. These
   repeats and `window_closed` are decided by the stored route before any agent
   lookup.
 - An event without `flow_id` is routed by the watcher at once.

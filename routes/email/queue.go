@@ -347,7 +347,7 @@ func joinEmailRoute(ctx context.Context, routes routeStore, cli emailQueueJoiner
 		log.Warn("email route already joins another queue", wlog.Int("route_queue_id", int(*route.QueueId)))
 		return true, nil, queueConflictError(*route.QueueId)
 	case route.State == model.EmailRouteRouted && route.Source == model.EmailRouteSourceFlow:
-		// A repeated join answers from call_center, which replays the stored join.
+		// A repeated join goes to call_center again, which returns the active attempt of the Thread.
 		res, err := callEmailJoin(ctx, cli, withQueue(req, *route.QueueId), rt, conn.Log())
 		if err != nil {
 			return true, nil, joinError(err)
@@ -401,7 +401,7 @@ func joinFlowRoute(ctx context.Context, routes routeStore, cli emailQueueJoiner,
 	return resp, nil
 }
 
-// withQueue is the frozen request for another queue; call_center replays a routed event whatever it gets.
+// withQueue is the request for the queue of the route; call_center returns the active attempt whatever queue it gets.
 func withQueue(req *cc.EmailJoinToQueueRequest, queueId int32) *cc.EmailJoinToQueueRequest {
 	return &cc.EmailJoinToQueueRequest{
 		QueueId:         queueId,
