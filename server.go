@@ -20,7 +20,6 @@ import (
 	"github.com/webitel/flow_manager/routes/grpc"
 	"github.com/webitel/flow_manager/routes/im"
 	"github.com/webitel/flow_manager/routes/processing"
-	"github.com/webitel/flow_manager/routes/webhook"
 
 	_ "net/http/pprof"
 )
@@ -32,6 +31,7 @@ import (
 //go:generate go run github.com/bufbuild/buf/cmd/buf@latest generate --template buf/buf.gen.general.yaml
 //go:generate go run github.com/bufbuild/buf/cmd/buf@latest generate --template buf/buf.gen.storage.yaml
 //go:generate go run github.com/bufbuild/buf/cmd/buf@latest generate --template buf/buf.gen.wbt.yaml
+//go:generate go run github.com/bufbuild/buf/cmd/buf@latest generate --template buf/buf.gen.im.yaml
 //go:generate go run github.com/bufbuild/buf/cmd/buf@latest generate --template buf/buf.gen.yaml
 //go:generate go mod tidy
 
@@ -39,7 +39,9 @@ func main() {
 	interruptChan := make(chan os.Signal, 1)
 	fm, err := app.NewFlowManager()
 	if err != nil {
-		panic(err.Error())
+		wlog.Critical("configuration failed", wlog.Err(err))
+		os.Exit(1)
+		return
 	}
 
 	router := flow.NewRouter(fm)
@@ -49,7 +51,6 @@ func main() {
 	processing.Init(fm, router)
 	email.Init(fm, router)
 	channel.Init(fm, router)
-	webhook.Init(fm, router)
 	im.Init(fm, router)
 
 	go fm.Listen()
