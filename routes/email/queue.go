@@ -58,8 +58,8 @@ type emailQueueService interface {
 	GetAgentIdByExtension(domainId int64, extension string) (*int32, *model.AppError)
 }
 
-// joinRetry bounds retries of transient call_center errors; the join is idempotent
-// by email_event_id, so a retry after a lost reply is safe.
+// joinRetry bounds retries of transient call_center errors; after a lost reply a retry
+// gets the active attempt of the Thread, or a new one if that attempt has already ended.
 type joinRetry struct {
 	attempts    int
 	callTimeout time.Duration
@@ -439,7 +439,8 @@ func callEmailJoin(ctx context.Context, cli emailQueueJoiner, req *cc.EmailJoinT
 	return callEmailRetry(ctx, cli.EmailJoinToQueue, req, rt, log, "email join to queue")
 }
 
-// callEmailRetry repeats the same request on transient errors; call_center deduplicates it by email_event_id.
+// callEmailRetry repeats the same request on transient errors; call_center deduplicates postpone
+// and resume by email_event_id, while a repeated join gets the active attempt (see joinRetry).
 func callEmailRetry[Req, Res any](ctx context.Context, call func(context.Context, Req) (Res, error), req Req, rt joinRetry, log *wlog.Logger, what string) (Res, error) {
 	ctx, cancel := context.WithTimeout(ctx, rt.budget)
 	defer cancel()
