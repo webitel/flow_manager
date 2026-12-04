@@ -392,6 +392,21 @@ func NewFlowManager() (outApp *FlowManager, outErr error) {
 func (f *FlowManager) Shutdown() {
 	wlog.Info("stopping Server...")
 
+	// Not ready first (Shutdown below drains again, a no-op); then email Flows, which still need
+	// the listener, discovery and call_center, stop alongside the drain hold within TimeoutStopSec.
+	if f.health != nil {
+		f.health.Drain()
+	}
+
+	emailStopped := make(chan struct{})
+	go func() {
+		defer close(emailStopped)
+
+		if f.emailEventServer != nil {
+			f.emailEventServer.Stop()
+		}
+	}()
+
 	if f.health != nil {
 		ctx, cancel := context.WithTimeout(context.Background(),
 			time.Duration(f.Config().Health.StopTimeout)*time.Second)
@@ -403,10 +418,7 @@ func (f *FlowManager) Shutdown() {
 		cancel()
 	}
 
-	// Email Flows still need the listener, discovery and call_center to finish.
-	if f.emailEventServer != nil {
-		f.emailEventServer.Stop()
-	}
+	<-emailStopped
 
 	if f.proxyWatchStop != nil {
 		f.proxyWatchStop()
