@@ -63,6 +63,14 @@ IMAP path, fail the application. A failed join sets
 `email.join_queue.queue_type` for a disabled queue or a queue of another type;
 a successful join clears it.
 
+## postpone and resume
+
+`postpone` postpones the attempt of the Thread, given exactly one of positive
+`seconds` or `until` (Unix milliseconds); `resume` resumes it. Neither selects
+an agent. Both set `cc_attempt_id`, `cc_attempt_state`, `cc_attempt_version`
+and `cc_postponed_until` (empty when there is no deadline); a temporarily
+unavailable `call_center` is retried.
+
 ## lastBridged
 
 Email Flows use an Email-specific lookup, not Call history. Supply `number`

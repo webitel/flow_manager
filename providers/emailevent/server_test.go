@@ -29,7 +29,7 @@ func newTestServer(t *testing.T, st store.EmailEventStore, timeout time.Duration
 
 	cfg := model.EmailEventsSettings{Prefetch: 1, Workers: 1,
 		Retention: time.Hour, CleanupInterval: time.Hour, CleanupBatch: 1}
-	s, err := NewServer("flow-1", cfg, "amqp://localhost", st, testLog, false)
+	s, err := NewServer("flow-1", cfg, "amqp://localhost", st, &fakeWaker{}, testLog, false)
 	if err != nil {
 		t.Fatal(err)
 	}

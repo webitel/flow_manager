@@ -129,7 +129,7 @@ func TestWorkerRecordsLaunch(t *testing.T) {
 				}
 				return nil
 			})
-			s := &Server{nodeId: "flow-1", runId: "run", store: st, log: testLog, launcher: launcher, ctx: ctx}
+			s := &Server{nodeId: "flow-1", runId: "run", store: st, waker: &fakeWaker{}, log: testLog, launcher: launcher, ctx: ctx}
 			w := newWorker(s, 0)
 
 			row, appErr := st.Claim(ctx, w.owner, leaseDuration)
