@@ -61,14 +61,9 @@ where event_id in (
 }
 
 func (s *SqlEmailEventStore) Claim(ctx context.Context, owner string, lease time.Duration) (*model.EmailEvent, *model.AppError) {
-	var (
-		e       model.EmailEvent
-		flowId  sql.NullInt64
-		payload string
-	)
+	var e model.EmailEvent
 
-	// QueryRow takes $N: gorp expands named parameters only in Exec and Select*.
-	err := s.GetMaster().WithContext(ctx).QueryRow(`with due as (
+	err := s.GetMaster().WithContext(ctx).SelectOne(&e, `with due as (
     select event_id from flow.email_event
     where state = 'pending' and next_attempt_at <= now()
     order by next_attempt_at, created_at, event_id
@@ -76,27 +71,21 @@ func (s *SqlEmailEventStore) Claim(ctx context.Context, owner string, lease time
     for update skip locked
 )
 update flow.email_event e
-set state = 'processing', locked_by = $1,
-    locked_until = now() + $2 * interval '1 millisecond', updated_at = now()
+set state = 'processing', locked_by = :Owner,
+    locked_until = now() + :LeaseMs * interval '1 millisecond', updated_at = now()
 from due
 where e.event_id = due.event_id
 returning e.event_id, e.domain_id, e.event_type, e.schema_version, e.thread_id, e.message_id,
-    e.flow_id, e.payload::text, e.attempts`,
-		owner, lease.Milliseconds()).Scan(
-		&e.EventId, &e.DomainId, &e.EventType, &e.SchemaVersion, &e.ThreadId, &e.MessageId,
-		&flowId, &payload, &e.Attempts,
-	)
+    e.flow_id, e.payload, e.attempts`, map[string]any{
+		"Owner":   owner,
+		"LeaseMs": lease.Milliseconds(),
+	})
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, nil
 	}
 	if err != nil {
 		return nil, emailEventError("SqlEmailEventStore.Claim", err)
 	}
-
-	if flowId.Valid {
-		e.FlowId = &flowId.Int64
-	}
-	e.Payload = []byte(payload)
 
 	return &e, nil
 }
@@ -122,10 +111,13 @@ where event_id = :EventId and state = 'processing' and locked_by = :Owner`, map[
 
 	// Read a fresh snapshot in case a previous accept committed during the update.
 	var alreadyAccepted bool
-	err = db.QueryRow(`select exists (
+	err = db.SelectOne(&alreadyAccepted, `select exists (
     select 1 from flow.email_event
-    where event_id = $1 and state = 'accepted' and accepted_by = $2
-)`, eventId, owner).Scan(&alreadyAccepted)
+    where event_id = :EventId and state = 'accepted' and accepted_by = :Owner
+)`, map[string]any{
+		"EventId": eventId,
+		"Owner":   owner,
+	})
 	if err != nil {
 		return 0, emailEventError(where, err)
 	}

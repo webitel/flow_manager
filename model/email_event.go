@@ -14,15 +14,15 @@ const (
 
 // EmailEvent is a row of flow.email_event, the Inbox of email-service events.
 type EmailEvent struct {
-	EventId       string
-	DomainId      int64
-	EventType     string
-	SchemaVersion int32
-	ThreadId      int64
-	MessageId     int64
-	FlowId        *int64
-	Payload       json.RawMessage
-	Attempts      int32
+	EventId       string          `db:"event_id"`
+	DomainId      int64           `db:"domain_id"`
+	EventType     string          `db:"event_type"`
+	SchemaVersion int32           `db:"schema_version"`
+	ThreadId      int64           `db:"thread_id"`
+	MessageId     int64           `db:"message_id"`
+	FlowId        *int64          `db:"flow_id"`
+	Payload       json.RawMessage `db:"payload"`
+	Attempts      int32           `db:"attempts"`
 }
 
 // EmailEventAcceptResult tells how MarkAccepted ended for the worker that called it.
