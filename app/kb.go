@@ -3,7 +3,7 @@ package app
 import (
 	"context"
 	"crypto/tls"
-	"fmt"
+	"strconv"
 
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/credentials"
@@ -17,13 +17,16 @@ import (
 // kbServiceName is the knowledge base service in the service discovery.
 const kbServiceName = "webitel-kb"
 
-// newKBRetrieval connects to kb with the client certificate.
+// newKBRetrieval connects to kb with the client certificate and verifies kb's
+// certificate by the service name.
 func newKBRetrieval(consulAddr string, t *tls.Config) (*wbt.Client[kb.RetrievalClient], error) {
 	var opts []wbt.Option
 
 	if t != nil {
 		conf := t.Clone()
-		conf.InsecureSkipVerify = true //nolint:gosec // services are found by address
+		// The im client turns verification off on the shared config.
+		conf.InsecureSkipVerify = false
+		conf.ServerName = kbServiceName
 		opts = append(opts, wbt.WithGrpcOptions(grpc.WithTransportCredentials(credentials.NewTLS(conf))))
 	}
 
@@ -31,14 +34,11 @@ func newKBRetrieval(consulAddr string, t *tls.Config) (*wbt.Client[kb.RetrievalC
 }
 
 // KBSemanticSearch searches the knowledge base as the schema of the domain.
-func (fm *FlowManager) KBSemanticSearch(ctx context.Context, domainID int64, schemaID int, req *kb.SemanticSearchRequest) (*kb.SemanticSearchResponse, error) {
-	return fm.kbRetrieval.Api.SemanticSearch(kbSchemaContext(ctx, domainID, schemaID), req)
+func (fm *FlowManager) KBSemanticSearch(ctx context.Context, domainID int64, req *kb.SemanticSearchRequest) (*kb.SemanticSearchResponse, error) {
+	return fm.kbRetrieval.Api.SemanticSearch(kbDomainContext(ctx, domainID), req)
 }
 
-// kbSchemaContext names the schema the call is made for.
-func kbSchemaContext(ctx context.Context, domainID int64, schemaID int) context.Context {
-	return metadata.NewOutgoingContext(ctx, metadata.New(map[string]string{
-		"x-webitel-type":   "schema",
-		"x-webitel-schema": fmt.Sprintf("%d.%d", domainID, schemaID),
-	}))
+// kbDomainContext names the domain a schema calls kb in.
+func kbDomainContext(ctx context.Context, domainID int64) context.Context {
+	return metadata.NewOutgoingContext(ctx, metadata.Pairs("x-webitel-domain", strconv.FormatInt(domainID, 10)))
 }

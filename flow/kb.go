@@ -50,7 +50,7 @@ func (r *router) kbSearch(ctx context.Context, scope *Flow, conn model.Connectio
 	searchCtx, cancel := context.WithTimeout(ctx, kbSearchTimeout)
 	defer cancel()
 
-	res, err := r.fm.KBSemanticSearch(searchCtx, conn.DomainId(), scope.SchemaId(), req)
+	res, err := r.fm.KBSemanticSearch(searchCtx, conn.DomainId(), req)
 	if err != nil {
 		conn.Log().Error("kb search failed", wlog.Err(err))
 	}
