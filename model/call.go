@@ -539,6 +539,7 @@ type Call interface {
 	Dump()
 	IVRQueueId() *int
 	TransferSchemaId() *int
+	MobileSchemaId() *int
 	TransferQueueId() int
 	IsBlindTransferQueue() bool
 	TransferAgentId() int
