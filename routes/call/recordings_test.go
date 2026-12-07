@@ -4,51 +4,51 @@ import "testing"
 
 func TestRecordSessionArgToRequest(t *testing.T) {
 	tests := []struct {
-		name          string
-		in            RecordSessionArg
-		vars          map[string]string
-		wantType      string
-		wantForce     bool
-		wantFormatVar string
+		name           string
+		in             RecordSessionArg
+		vars           map[string]string
+		wantType       string
+		wantForce      bool
+		wantStartedVar string
 	}{
 		{
-			name:          "extra format forced first time",
-			in:            RecordSessionArg{Type: "mp4"},
-			wantType:      "mp4",
-			wantForce:     true,
-			wantFormatVar: "wbt_record_session_format_mp4",
+			name:           "extra format forced first time",
+			in:             RecordSessionArg{Type: "mp4"},
+			wantType:       "mp4",
+			wantForce:      true,
+			wantStartedVar: "wbt_record_session_path_started",
 		},
 		{
-			name:          "extra format already started",
-			in:            RecordSessionArg{Type: "mp4"},
-			vars:          map[string]string{"wbt_record_session_format_mp4": "true"},
-			wantType:      "mp4",
-			wantForce:     false,
-			wantFormatVar: "wbt_record_session_format_mp4",
+			name:           "extra format already started on path var",
+			in:             RecordSessionArg{Type: "mp4"},
+			vars:           map[string]string{"wbt_record_session_path_started": "true"},
+			wantType:       "mp4",
+			wantForce:      false,
+			wantStartedVar: "wbt_record_session_path_started",
 		},
 		{
-			name:          "extra format normalized for var",
-			in:            RecordSessionArg{Type: " MP4 "},
-			wantType:      " MP4 ",
-			wantForce:     true,
-			wantFormatVar: "wbt_record_session_format_mp4",
+			name:           "type normalized",
+			in:             RecordSessionArg{Type: " MP4 "},
+			wantType:       "mp4",
+			wantForce:      true,
+			wantStartedVar: "wbt_record_session_path_started",
 		},
 		{
-			name:          "other extra format started separately",
-			in:            RecordSessionArg{Type: "wav"},
-			vars:          map[string]string{"wbt_record_session_format_mp4": "true"},
-			wantType:      "wav",
-			wantForce:     true,
-			wantFormatVar: "wbt_record_session_format_wav",
+			name:           "extra format on own path var",
+			in:             RecordSessionArg{Type: "wav", SetVar: "video_path"},
+			vars:           map[string]string{"wbt_record_session_path_started": "true"},
+			wantType:       "wav",
+			wantForce:      true,
+			wantStartedVar: "video_path_started",
 		},
 		{
 			name:     "default format keeps dedupe",
-			in:       RecordSessionArg{Type: "mp3"},
+			in:       RecordSessionArg{Type: "MP3"},
 			wantType: "mp3",
 		},
 		{
 			name:     "empty format defaults to mp3",
-			in:       RecordSessionArg{},
+			in:       RecordSessionArg{Type: " "},
 			wantType: defaultRecordSessionFormat,
 		},
 		{
@@ -58,12 +58,12 @@ func TestRecordSessionArgToRequest(t *testing.T) {
 			wantForce: true,
 		},
 		{
-			name:          "explicit force kept for started extra format",
-			in:            RecordSessionArg{Type: "mp4", Force: true},
-			vars:          map[string]string{"wbt_record_session_format_mp4": "true"},
-			wantType:      "mp4",
-			wantForce:     true,
-			wantFormatVar: "wbt_record_session_format_mp4",
+			name:           "explicit force kept for started extra format",
+			in:             RecordSessionArg{Type: "mp4", Force: true},
+			vars:           map[string]string{"wbt_record_session_path_started": "true"},
+			wantType:       "mp4",
+			wantForce:      true,
+			wantStartedVar: "wbt_record_session_path_started",
 		},
 	}
 
@@ -85,8 +85,8 @@ func TestRecordSessionArgToRequest(t *testing.T) {
 				t.Fatalf("Force = %v, want %v", req.Force, tc.wantForce)
 			}
 
-			if req.FormatVar != tc.wantFormatVar {
-				t.Fatalf("FormatVar = %q, want %q", req.FormatVar, tc.wantFormatVar)
+			if req.StartedVar != tc.wantStartedVar {
+				t.Fatalf("StartedVar = %q, want %q", req.StartedVar, tc.wantStartedVar)
 			}
 		})
 	}

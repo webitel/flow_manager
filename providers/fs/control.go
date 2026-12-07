@@ -355,8 +355,8 @@ func (c *Connection) RecordSession(ctx context.Context, args *model.RecordSessio
 		vars["record_sample_rate"] = c.resample
 	}
 
-	if args.FormatVar != "" {
-		vars[args.FormatVar] = true
+	if args.StartedVar != "" {
+		vars[args.StartedVar] = true
 	}
 
 	if _, err := c.setInternal(ctx, vars); err != nil {
@@ -381,7 +381,19 @@ func (c *Connection) RecordSessionStop(ctx context.Context, pathVar string) (mod
 		return nil, model.NewAppError("RecordSessionStop", "fs.control.record_session.get_path", nil, "finding recording path in FS variables", http.StatusNotFound)
 	}
 
-	return c.executeWithContext(ctx, stopRecordSessionFSApp, path)
+	res, err := c.executeWithContext(ctx, stopRecordSessionFSApp, path)
+	if err != nil {
+		return nil, err
+	}
+
+	startedVar := model.RecordSessionStartedVar(pathVar)
+	if _, started := c.Get(startedVar); started {
+		if _, err = c.setInternal(ctx, model.Variables{startedVar: ""}); err != nil {
+			return nil, err
+		}
+	}
+
+	return res, nil
 }
 
 func (c *Connection) FlushDTMF(ctx context.Context) (model.Response, *model.AppError) {

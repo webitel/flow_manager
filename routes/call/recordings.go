@@ -22,7 +22,6 @@ type RecordFileArg struct {
 const (
 	recordActionStop           string = "stop"
 	defaultRecordSessionFormat string = "mp3"
-	recordSessionFormatVar     string = "wbt_record_session_format_"
 	defaultRecordSessionMinSec int    = 2
 	recordSessionTemplate      string = "${strepoch()}_${caller_id_number}_${destination_number}"
 	defaultRecordingVarName    string = "wbt_record_session_path"
@@ -45,7 +44,8 @@ type RecordSessionArg struct {
 }
 
 func (a *RecordSessionArg) Normalize() {
-	if strings.TrimSpace(a.Type) == "" {
+	a.Type = strings.ToLower(strings.TrimSpace(a.Type))
+	if a.Type == "" {
 		a.Type = defaultRecordSessionFormat
 	}
 
@@ -75,13 +75,12 @@ func (a *RecordSessionArg) ToRequest(get func(string) (string, bool)) *model.Rec
 		PathVar:        a.PathVar(),
 	}
 
-	format := strings.ToLower(strings.TrimSpace(a.Type))
-	if format == defaultRecordSessionFormat {
+	if a.Type == defaultRecordSessionFormat {
 		return req
 	}
 
-	req.FormatVar = recordSessionFormatVar + format
-	if _, started := get(req.FormatVar); !started {
+	req.StartedVar = model.RecordSessionStartedVar(req.PathVar)
+	if _, started := get(req.StartedVar); !started {
 		req.Force = true
 	}
 

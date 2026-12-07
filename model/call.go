@@ -752,5 +752,9 @@ type RecordSessionArgs struct {
 	FollowTransfer bool
 	Force          bool
 	PathVar        string
-	FormatVar      string
+	StartedVar     string
+}
+
+func RecordSessionStartedVar(pathVar string) string {
+	return pathVar + "_started"
 }
