@@ -173,6 +173,14 @@ func (c *Connection) Bridge(ctx context.Context, call model.Call, strategy strin
 			} else {
 				end = append(end, fmt.Sprintf("[%s]sofia/sip/%s@%s", e.ToStringVariables(), *e.Destination, call.DomainName()))
 			}
+		case "im":
+			if e == nil || e.Destination == nil {
+				end = append(end, "error/UNALLOCATED_NUMBER")
+			} else if e.Dnd != nil && *e.Dnd {
+				end = append(end, "error/USER_BUSY")
+			} else {
+				end = append(end, fmt.Sprintf("[%s]sofia/sip/%s@%s", e.ToStringVariables(), *e.Destination, call.DomainName()))
+			}
 		}
 	}
 
