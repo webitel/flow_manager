@@ -26,6 +26,20 @@ const (
 	SQLiteDriverName = "sqlite_sandboxed"
 )
 
+const (
+	postgres string = "postgres"
+	mysql    string = "mysql"
+	sqLite   string = "sqlite"
+	sqLite3  string = "sqlite3"
+)
+
+var supportedDrivers = map[string]struct{}{
+	postgres: {},
+	mysql:    {},
+	sqLite3:  {},
+	sqLite:   {},
+}
+
 func init() {
 	drv := new(sqlite.Driver)
 	drv.RegisterConnectionHook(func(conn sqlite.ExecQuerierContext, _ string) error {
@@ -127,11 +141,22 @@ func (e *ExternalStoreManager) Connect(_ context.Context, cfg ExternalSQLStoreCo
 }
 
 func (e *ExternalStoreManager) resolveConnection(cfg ExternalSQLStoreConnectConfig) (driver, dsn string, appErr *model.AppError) {
+	if _, ok := supportedDrivers[cfg.Driver]; !ok {
+		return "", "", model.NewAppError(
+			"ResolveConnection",
+			"cachelayer.store.resolve_connection.driver",
+			nil,
+			fmt.Sprintf("sql: driver %q is not supported or not in lowercase", cfg.Driver),
+			http.StatusBadRequest,
+		)
+	}
+
 	if !isSQLiteDriver(cfg.Driver) {
 		return cfg.Driver, cfg.DSN, nil
 	}
 
 	dsn, appErr = e.buildSQLiteDSN(cfg.DSN)
+
 	return SQLiteDriverName, dsn, appErr
 }
 
@@ -182,7 +207,7 @@ func queryError(id string, err error) *model.AppError {
 
 func isSQLiteDriver(driver string) bool {
 	switch strings.ToLower(strings.TrimSpace(driver)) {
-	case "sqlite", "sqlite3", SQLiteDriverName:
+	case sqLite, sqLite3, SQLiteDriverName:
 		return true
 	default:
 		return false
