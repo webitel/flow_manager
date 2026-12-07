@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"maps"
 	"net/http"
+	"strings"
 
 	"google.golang.org/protobuf/types/known/structpb"
 
@@ -67,6 +68,16 @@ type Gemini struct {
 	// Hints for the caller-side transcript only; see ai_bots protos/bots.proto.
 	TranscriptionLanguages  []string `json:"transcriptionLanguages"`
 	TranscriptionVocabulary []string `json:"transcriptionVocabulary"`
+	// Live API tuning; see ai_bots protos/bots.proto. Empty = not sent.
+	// ThinkingLevel: MINIMAL, LOW, MEDIUM, HIGH, XHIGH (gemini-4-live; 3.8 rejects it).
+	// TextNormalization: AUTO, ENABLED, DISABLED.
+	ThinkingLevel     string            `json:"thinkingLevel"`
+	TextNormalization string            `json:"textNormalization"`
+	Labels            map[string]string `json:"labels"`
+	// ExtraJson is laid over the Live connect config by ai_bots
+	// (genai.LiveConnectConfig field names). Accepts a JSON object or a
+	// string holding one.
+	ExtraJson         any `json:"extraJson"`
 	SessionResumption *struct {
 		Handle      string `json:"handle"`
 		Transparent bool   `json:"transparent"`
@@ -405,6 +416,14 @@ func (r *router) gemini(ctx context.Context, scope *Flow, conn model.Connection,
 
 		TranscriptionLanguages:  argv.TranscriptionLanguages,
 		TranscriptionVocabulary: argv.TranscriptionVocabulary,
+
+		ThinkingLevel:     argv.ThinkingLevel,
+		TextNormalization: argv.TextNormalization,
+		Labels:            argv.Labels,
+	}
+
+	if initial.ExtraJson, err = geminiExtraJson(argv.ExtraJson); err != nil {
+		return model.CallResponseError, err
 	}
 
 	if argv.SessionResumption != nil {
@@ -688,4 +707,28 @@ func (g *BotParams) getFunctionByName(name string) (*BotFunction, error) {
 		}
 	}
 	return nil, fmt.Errorf("function %s not found", name)
+}
+
+// geminiExtraJson turns the schema's extraJson (an object, or a string that
+// holds one) into the raw JSON ai_bots expects. ai_bots validates the keys.
+func geminiExtraJson(v any) (string, *model.AppError) {
+	switch t := v.(type) {
+	case nil:
+		return "", nil
+	case string:
+		t = strings.TrimSpace(t)
+		if t == "" {
+			return "", nil
+		}
+		if !json.Valid([]byte(t)) {
+			return "", model.NewRequestError("gemini.extra_json", "extraJson is not valid JSON")
+		}
+		return t, nil
+	default:
+		b, err := json.Marshal(t)
+		if err != nil {
+			return "", model.NewRequestError("gemini.extra_json", err.Error())
+		}
+		return string(b), nil
+	}
 }
