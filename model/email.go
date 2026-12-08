@@ -110,6 +110,12 @@ type EmailConnection interface {
 	Email() *Email
 }
 
+// EmailEventConnection is an EmailConnection of an email-service event, not of IMAP.
+type EmailEventConnection interface {
+	EmailConnection
+	EventId() string
+}
+
 var emailRoutingAddress = regexp.MustCompile(`^[^[:space:]@<>(),;:"]+@[^[:space:]@<>(),;:"]+$`)
 
 // NormalizeEmailRoutingAddress matches the minimal address guard used by Email join.
