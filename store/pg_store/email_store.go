@@ -42,32 +42,17 @@ func (s *SqlEmailStore) LastBridged(ctx context.Context, domainId int64, number,
 	}
 
 	var agentId, extension, queueId string
-	// One primary snapshot also sees a completed attempt before SaveToHistory.
-	err := s.GetMaster().WithContext(ctx).QueryRow(`with completed as (
-    select id, agent_id, queue_id, leaving_at
-    from call_center.cc_member_attempt
-    where domain_id = $1 and channel = 'email'
-        and state = 'leaving' and leaving_at is not null
-        and leaving_at > now() - ($3::varchar || ' hours')::interval
-        and destination->>'number' = $2
-        and ($4::int[] is null or queue_id = any($4::int[]))
-        and bridged_at is not null and agent_id is not null
-        and result in ('processed', 'processing_timeout')
-    union all
-    select id, agent_id, queue_id, leaving_at
+	err := s.GetReplica().WithContext(ctx).QueryRow(`select h.agent_id::text, coalesce(u.extension, ''), coalesce(h.queue_id::text, '')
+from (
+    select agent_id, queue_id
     from call_center.cc_member_attempt_history
     where domain_id = $1 and channel = 'email'
         and leaving_at is not null
         and leaving_at > now() - ($3::varchar || ' hours')::interval
-        and destination->>'number' = $2
+        and destination->>'destination' = $2
         and ($4::int[] is null or queue_id = any($4::int[]))
         and bridged_at is not null and agent_id is not null
         and result in ('processed', 'processing_timeout')
-)
-select h.agent_id::text, coalesce(u.extension, ''), coalesce(h.queue_id::text, '')
-from (
-    select id, agent_id, queue_id
-    from completed
     order by leaving_at desc, id desc
     limit 1
 ) h
