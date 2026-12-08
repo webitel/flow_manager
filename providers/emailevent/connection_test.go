@@ -2,6 +2,7 @@ package emailevent
 
 import (
 	"context"
+	"strings"
 	"testing"
 
 	"github.com/webitel/wlog"
@@ -80,7 +81,8 @@ func TestConnectionInitialFromAddress(t *testing.T) {
 		{snapshot: `{"from":[{"address":""},{"address":"other@example.com"}]}`},
 		{snapshot: `{"from":[{"address":"not-an-address"}]}`},
 		{snapshot: `{"from":[{"address":"name <a@example.com>"}]}`},
-		{snapshot: `{"from":[{"address":"a@example.com"}],"from_truncated":true}`},
+		{snapshot: `{"from":[{"address":"a@example.com"}],"from_truncated":true}`, want: "a@example.com"},
+		{snapshot: `{"from":[{"address":"` + strings.Repeat("a", 243) + `@example.com"}],"from_truncated":true}`},
 	} {
 		t.Run(tc.snapshot, func(t *testing.T) {
 			event, err := Decode([]byte(`{"event_id":"0199b2a4-3c4e-7a10-8f2e-1b2c3d4e5f60","event_type":"email.message.inbound","schema_version":1,"domain_id":1,"profile_id":2,"flow_id":3,"thread_id":4,"message_id":5,"snapshot":` + tc.snapshot[:len(tc.snapshot)-1] + `,"message_kind":"regular","thread_kind":"regular"}}`))
