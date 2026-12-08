@@ -73,9 +73,9 @@ left join directory.wbt_user u on u.id = a.user_id and u.dc = a.domain_id where 
 	}()
 	baseId := -time.Now().UnixNano()
 	for i, tc := range []struct {
-		name, result, age                                                                    string
-		unbridged, missingAddress, missingAgent, otherDomain, otherChannel, otherQueue, tied bool
-		latest                                                                               bool
+		name, result, age                                                                                  string
+		unbridged, missingAddress, missingAgent, deletedAgent, otherDomain, otherChannel, otherQueue, tied bool
+		latest                                                                                             bool
 	}{
 		{name: "history", result: "processed", age: "5 minutes", latest: true},
 		{name: "processing timeout", result: "processing_timeout", age: "5 minutes", latest: true},
@@ -83,6 +83,7 @@ left join directory.wbt_user u on u.id = a.user_id and u.dc = a.domain_id where 
 		{name: "other result excluded", result: "return", age: "5 minutes"},
 		{name: "unbridged excluded", result: "processed", age: "5 minutes", unbridged: true},
 		{name: "missing agent excluded", result: "processed", age: "5 minutes", missingAgent: true},
+		{name: "deleted agent skipped", result: "processed", age: "5 minutes", deletedAgent: true},
 		{name: "missing address excluded", result: "processed", age: "5 minutes", missingAddress: true},
 		{name: "domain isolated", result: "processed", age: "5 minutes", otherDomain: true},
 		{name: "channel isolated", result: "processed", age: "5 minutes", otherChannel: true},
@@ -125,7 +126,11 @@ select $1, $2, $3, $4, case when $10::boolean then null else $5::integer end, $6
     now() - interval '3 days', coalesce((select leaving_at from call_center.cc_member_attempt_history where id = $11), now() - $8::interval),
     case when $9::boolean then null else now() - interval '1 hour' end,
     jsonb_build_object('destination', $7::text)`
-			args := []any{id + 1, dc, channel, queue, agents[1], tc.result, number, tc.age, tc.unbridged, tc.missingAgent, tieId}
+			agent := agents[1]
+			if tc.deletedAgent {
+				agent = -1
+			}
+			args := []any{id + 1, dc, channel, queue, agent, tc.result, number, tc.age, tc.unbridged, tc.missingAgent, tieId}
 			if _, err := db.Exec(query, args...); err != nil {
 				t.Fatal(err)
 			}
