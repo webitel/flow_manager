@@ -20,12 +20,12 @@ func TestEmailLastBridgedEmptyAddress(t *testing.T) {
 	}
 }
 
-func TestEmailLastBridgedInvalidField(t *testing.T) {
+func TestEmailLastBridgedUnknownFieldSkipped(t *testing.T) {
 	s := &SqlEmailStore{}
 	for _, field := range []any{"variables.agent_id", "agent_id; drop table x", 1} {
-		_, err := s.LastBridged(context.Background(), 1, "a@example.com", "24", nil, model.Variables{"owner": field})
-		if err == nil || err.Id != "store.sql_email.get_last_bridged.invalid_field" || err.StatusCode != 400 {
-			t.Fatalf("field %v: err %v", field, err)
+		got, err := s.LastBridged(context.Background(), 1, "a@example.com", "24", nil, model.Variables{"owner": field})
+		if err != nil || len(got) != 0 {
+			t.Fatalf("field %v: got %v, err %v", field, got, err)
 		}
 	}
 }

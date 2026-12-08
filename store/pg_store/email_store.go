@@ -6,7 +6,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"net/http"
 	"strings"
 
 	"golang.org/x/oauth2"
@@ -31,13 +30,12 @@ func (s *SqlEmailStore) LastBridged(ctx context.Context, domainId int64, number,
 	for name, value := range mapRes {
 		field, ok := value.(string)
 		if !ok || (field != "agent_id" && field != "extension" && field != "queue_id") {
-			return nil, model.NewAppError("SqlEmailStore.LastBridged", "store.sql_email.get_last_bridged.invalid_field", nil,
-				"Email lastBridged supports agent_id, extension and queue_id in set", http.StatusBadRequest)
+			continue // unknown fields are skipped, as for calls and chats
 		}
 		result[name] = ""
 	}
 	number = model.NormalizeEmailRoutingAddress(number)
-	if number == "" || len(mapRes) == 0 {
+	if number == "" || len(result) == 0 {
 		return result, nil
 	}
 
@@ -71,8 +69,8 @@ left join directory.wbt_user u on u.id = a.user_id and u.dc = $1`,
 	}
 
 	fields := map[string]string{"agent_id": agentId, "extension": extension, "queue_id": queueId}
-	for name, field := range mapRes {
-		result[name] = fields[field.(string)]
+	for name := range result {
+		result[name] = fields[mapRes[name].(string)]
 	}
 	return result, nil
 }
