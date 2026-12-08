@@ -24,7 +24,9 @@ func (r *router) notification(ctx context.Context, scope *Flow, conn model.Conne
 		return nil, err
 	}
 
-	if argv.Type == "" {
+	switch argv.Type {
+	case "info", "error", "warning", "success":
+	default:
 		argv.Type = defaultNotificationType
 	}
 
