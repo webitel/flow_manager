@@ -178,9 +178,9 @@ func emailJoinRequest(cli emailQueueService, conn emailEventConnection, argv Que
 		} else if argv.Agent.Extension != nil && strings.TrimSpace(*argv.Agent.Extension) != "" {
 			id, err := cli.GetAgentIdByExtension(conn.DomainId(), strings.TrimSpace(*argv.Agent.Extension))
 			if err != nil {
-				return nil, err
-			}
-			if id != nil {
+				// Sticky is only a hint: join without a candidate, as call and chat do.
+				conn.Log().Warn("email join: agent extension lookup failed", wlog.Err(err))
+			} else if id != nil {
 				stickyAgentId = *id
 			}
 		}
