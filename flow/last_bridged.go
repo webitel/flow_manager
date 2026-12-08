@@ -38,7 +38,7 @@ func (r *router) lastBridged(ctx context.Context, scope *Flow, c model.Connectio
 		argv.Filter = *argv.Calls
 	}
 
-	if c.Type() == model.ConnectionTypeEmail {
+	if _, ok := c.(model.EmailEventConnection); ok {
 		lastBridged, err = r.fm.LastBridgedEmail(ctx, c.DomainId(), argv.Number, argv.Hours, argv.Filter.QueueIds, argv.Set)
 	} else if c.Type() == model.ConnectionTypeChat {
 		//argv.Calls.Dialer, argv.Calls.Inbound, argv.Calls.Outbound,
