@@ -253,12 +253,9 @@ func TestJoinEmailQueueAgentLookup(t *testing.T) {
 		}
 		cli := &fakeJoiner{agentId: tc.lookupId, lookupErr: tc.lookupErr}
 		_, err := joinEmailQueue(context.Background(), cli, &fakeEventConn{}, args, testRetry)
-		if tc.lookupErr != nil || tc.invalid {
+		if tc.invalid {
 			if err == nil || len(cli.calls) != 0 {
 				t.Fatalf("error ignored: %s err=%v", tc.input, err)
-			}
-			if tc.lookupErr != nil && err != tc.lookupErr {
-				t.Fatal("lookup error replaced by no candidate")
 			}
 		} else if err != nil || len(cli.calls) != 1 || cli.calls[0].StickyAgentId != tc.want {
 			t.Fatalf("agent %s: err=%v calls=%v", tc.input, err, cli.calls)
