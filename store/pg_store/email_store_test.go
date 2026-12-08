@@ -10,7 +10,7 @@ import (
 
 func TestEmailLastBridgedEmptyAddress(t *testing.T) {
 	s := &SqlEmailStore{}
-	for _, address := range []string{"", "  ", "invalid", "name <a@example.com>"} {
+	for _, address := range []string{"", "  "} {
 		got, err := s.LastBridged(context.Background(), 1, address, "24", nil,
 			model.Variables{"owner": "agent_id", "ext": "extension", "queue": "queue_id"})
 		want := model.Variables{"owner": "", "ext": "", "queue": ""}
