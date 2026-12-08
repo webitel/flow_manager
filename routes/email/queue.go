@@ -194,7 +194,7 @@ func emailJoinRequest(cli emailQueueService, conn emailEventConnection, argv Que
 		Priority:        priority,
 		StickyAgentId:   stickyAgentId,
 		ExtraEmailCount: argv.ExtraEmailCount,
-		FromAddress:     model.NormalizeEmailRoutingAddress(conn.InitialFromAddress()),
+		FromAddress:     conn.InitialFromAddress(),
 	}
 
 	return req, nil

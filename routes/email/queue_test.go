@@ -94,7 +94,7 @@ var testLog = wlog.NewLogger(&wlog.LoggerConfiguration{})
 var testRetry = joinRetry{attempts: 3, callTimeout: time.Second, budget: 5 * time.Second, baseDelay: time.Millisecond, maxDelay: time.Millisecond}
 
 func TestJoinEmailQueueRetriesUnavailable(t *testing.T) {
-	conn := &fakeEventConn{from: " Customer@Example.COM "}
+	conn := &fakeEventConn{from: "customer@example.com"}
 	cli := &fakeJoiner{errs: []error{status.Error(codes.Unavailable, "down"), status.Error(codes.DeadlineExceeded, "slow")}}
 	args := queueArgs(3)
 	args.Priority, args.ExtraEmailCount = 20, true
