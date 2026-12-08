@@ -53,6 +53,9 @@ from (
         and ($4::int[] is null or queue_id = any($4::int[]))
         and bridged_at is not null and agent_id is not null
         and result in ('processed', 'processing_timeout')
+        -- History has no FK to cc_agent: skip deleted agents before limit 1.
+        and exists (select 1 from call_center.cc_agent a
+            where a.id = cc_member_attempt_history.agent_id and a.domain_id = $1)
     order by leaving_at desc, id desc
     limit 1
 ) h
