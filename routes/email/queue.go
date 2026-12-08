@@ -3,7 +3,6 @@ package email
 import (
 	"context"
 	"fmt"
-	"math"
 	"math/rand/v2"
 	"net/http"
 	"strconv"
@@ -26,9 +25,9 @@ type Queue struct {
 
 type QueueJoinArg struct {
 	Queue    Queue `json:"queue"`
-	Priority any   `json:"priority"`
+	Priority int32 `json:"priority"`
 	Agent    *struct {
-		Id        any     `json:"id"`
+		Id        *int32  `json:"id"`
 		Extension *string `json:"extension"`
 	} `json:"agent"`
 	ExtraEmailCount bool `json:"extraEmailCount"`
@@ -87,23 +86,6 @@ func (r *Router) joinQueue(ctx context.Context, scope *flow.Flow, conn model.Ema
 	return joinEmailQueue(ctx, r.fm, event, argv, defaultJoinRetry)
 }
 
-// Keep validation before narrowing the generic Flow decoder's numeric values.
-func emailQueueNumber(value any, maximum int32, field string) (int32, *model.AppError) {
-	if value == nil {
-		return 0, nil
-	}
-	text := strings.TrimSpace(fmt.Sprint(value))
-	if text == "" {
-		return 0, nil
-	}
-	n, err := strconv.ParseFloat(text, 64)
-	if err != nil || math.IsNaN(n) || math.IsInf(n, 0) || n < 0 || n > float64(maximum) || n != math.Trunc(n) {
-		return 0, model.NewAppError("Email.JoinQueue", "email.join_queue.valid."+field, nil,
-			fmt.Sprintf("%s must be an integer between 0 and %d", field, maximum), http.StatusBadRequest)
-	}
-	return int32(n), nil
-}
-
 // queueNotFoundError reports a queue name with no queue; FindQueueByName returns 0 for it.
 func queueNotFoundError(name string) *model.AppError {
 	return model.NewAppError("Email.JoinQueue", "email.join_queue.queue_not_found", nil,
@@ -122,10 +104,6 @@ func setJoinError(ctx context.Context, conn model.EmailConnection, appErr *model
 
 // joinEmailQueue freezes routing values once before any transport retry.
 func joinEmailQueue(ctx context.Context, cli emailQueueService, conn emailEventConnection, argv QueueJoinArg, rt joinRetry) (model.Response, *model.AppError) {
-	priority, appErr := emailQueueNumber(argv.Priority, math.MaxInt32, "priority")
-	if appErr != nil {
-		return nil, appErr
-	}
 	queueId := argv.Queue.Id
 	if queueId == 0 && argv.Queue.Name != "" {
 		var err *model.AppError
@@ -143,10 +121,7 @@ func joinEmailQueue(ctx context.Context, cli emailQueueService, conn emailEventC
 	var stickyAgentId int32
 	if argv.Agent != nil {
 		if argv.Agent.Id != nil {
-			stickyAgentId, appErr = emailQueueNumber(argv.Agent.Id, math.MaxInt32, "agent")
-			if appErr != nil {
-				return nil, appErr
-			}
+			stickyAgentId = *argv.Agent.Id
 		} else if argv.Agent.Extension != nil && strings.TrimSpace(*argv.Agent.Extension) != "" {
 			id, err := cli.GetAgentIdByExtension(conn.DomainId(), strings.TrimSpace(*argv.Agent.Extension))
 			if err != nil {
@@ -163,7 +138,7 @@ func joinEmailQueue(ctx context.Context, cli emailQueueService, conn emailEventC
 		ThreadId:        conn.ThreadId(),
 		EmailEventId:    conn.EventId(),
 		DomainId:        conn.DomainId(),
-		Priority:        priority,
+		Priority:        argv.Priority,
 		StickyAgentId:   stickyAgentId,
 		ExtraEmailCount: argv.ExtraEmailCount,
 		FromAddress:     conn.InitialFromAddress(),

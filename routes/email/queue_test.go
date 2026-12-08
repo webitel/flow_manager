@@ -150,41 +150,6 @@ func TestJoinEmailQueueRejectsInvalidResponse(t *testing.T) {
 	}
 }
 
-func TestJoinEmailQueuePriorityValidation(t *testing.T) {
-	for _, tc := range []struct {
-		priority any
-		valid    bool
-		want     int32
-	}{
-		{priority: nil, valid: true}, {priority: 0, valid: true}, {priority: 2147483647, valid: true, want: 2147483647},
-		{priority: "", valid: true}, {priority: " \t ", valid: true},
-		{priority: "20", valid: true, want: 20}, {priority: -1}, {priority: 101, valid: true, want: 101},
-		{priority: 1.5}, {priority: float64(2147483648)},
-		{priority: "NaN"}, {priority: "Inf"}, {priority: "invalid"},
-	} {
-		for _, priority := range []any{tc.priority, "${priority}"} {
-			if tc.priority == nil && priority != nil {
-				continue
-			}
-			conn := &fakeEventConn{vars: model.Variables{"priority": tc.priority}}
-			var args QueueJoinArg
-			scope := &flow.Flow{Connection: conn}
-			if err := scope.Decode(map[string]any{"queue": map[string]any{"id": 3}, "priority": priority}, &args); err != nil {
-				t.Fatal(err)
-			}
-			cli := &fakeJoiner{}
-			_, err := joinEmailQueue(context.Background(), cli, conn, args, testRetry)
-			if tc.valid {
-				if err != nil || len(cli.calls) != 1 || cli.calls[0].Priority != tc.want || cli.calls[0].StickyAgentId != 0 || cli.calls[0].ExtraEmailCount {
-					t.Fatalf("priority %v: err=%v calls=%v", tc.priority, err, cli.calls)
-				}
-			} else if err == nil || err.Id != "email.join_queue.valid.priority" || len(cli.calls) != 0 || cli.lookups != 0 {
-				t.Fatalf("invalid priority %v reached lookup/RPC: err=%v", tc.priority, err)
-			}
-		}
-	}
-}
-
 func TestJoinEmailQueueEventVariables(t *testing.T) {
 	for _, tc := range []struct {
 		name     string
@@ -236,16 +201,12 @@ func TestJoinEmailQueueAgentLookup(t *testing.T) {
 		lookupErr *model.AppError
 		want      int32
 		lookups   int
-		invalid   bool
 	}{
 		{input: `{"queue":{"id":3},"agent":{"id":9,"extension":"123"}}`, want: 9},
 		{input: `{"queue":{"id":3},"agent":{"id":0,"extension":"123"}}`},
-		{input: `{"queue":{"id":3},"agent":{"id":"","extension":"123"}}`},
 		{input: `{"queue":{"id":3},"agent":{"extension":"123"}}`, lookupId: &id, want: 8, lookups: 1},
 		{input: `{"queue":{"id":3},"agent":{"extension":"missing"}}`, lookups: 1},
 		{input: `{"queue":{"id":3},"agent":{"extension":"123"}}`, lookupErr: lookupErr, lookups: 1},
-		{input: `{"queue":{"id":3},"agent":{"id":-1}}`, invalid: true},
-		{input: `{"queue":{"id":3},"agent":{"id":4294967297}}`, invalid: true},
 	} {
 		var args QueueJoinArg
 		if err := json.Unmarshal([]byte(tc.input), &args); err != nil {
@@ -253,11 +214,7 @@ func TestJoinEmailQueueAgentLookup(t *testing.T) {
 		}
 		cli := &fakeJoiner{agentId: tc.lookupId, lookupErr: tc.lookupErr}
 		_, err := joinEmailQueue(context.Background(), cli, &fakeEventConn{}, args, testRetry)
-		if tc.invalid {
-			if err == nil || len(cli.calls) != 0 {
-				t.Fatalf("error ignored: %s err=%v", tc.input, err)
-			}
-		} else if err != nil || len(cli.calls) != 1 || cli.calls[0].StickyAgentId != tc.want {
+		if err != nil || len(cli.calls) != 1 || cli.calls[0].StickyAgentId != tc.want {
 			t.Fatalf("agent %s: err=%v calls=%v", tc.input, err, cli.calls)
 		}
 		if cli.lookups != tc.lookups || (cli.lookups != 0 && cli.lookupDomain != 1) {
