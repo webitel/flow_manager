@@ -8,7 +8,6 @@ import (
 	"math"
 	"math/big"
 	"os"
-	"regexp"
 	"strings"
 	"time"
 
@@ -116,15 +115,9 @@ type EmailEventConnection interface {
 	EventId() string
 }
 
-var emailRoutingAddress = regexp.MustCompile(`^[^[:space:]@<>(),;:"]+@[^[:space:]@<>(),;:"]+$`)
-
-// NormalizeEmailRoutingAddress matches the minimal address guard used by Email join.
+// NormalizeEmailRoutingAddress is the routing key of an address parsed by webitel-emails.
 func NormalizeEmailRoutingAddress(address string) string {
-	address = strings.ToLower(strings.TrimSpace(address))
-	if !emailRoutingAddress.MatchString(address) {
-		return ""
-	}
-	return address
+	return strings.ToLower(strings.TrimSpace(address))
 }
 
 // EmailEventLauncher starts the Flow of an email-service event; nil means its
