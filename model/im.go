@@ -139,6 +139,7 @@ type IMEventWrapper interface {
 	JWTPayload() string
 	DeviceID() string
 	Via() string
+	GetConversationID() string
 }
 
 type IMEvent interface {
@@ -151,26 +152,28 @@ type IMEvent interface {
 
 // MessageWrapper представляє кореневий об'єкт
 type MessageWrapper[T IMEvent] struct {
-	ID         string `json:"id"`
-	Message    T      `json:"payload"`
-	UserID     string `json:"user_id"`
-	DomainID   int64  `json:"domain_id"`
-	Echo       bool   `json:"echo"`
-	jwtPayload string `json:"-"`
-	deviceID   string `json:"-"`
-	Type       string `json:"-"`
-	via        string `json:"-"`
+	ID             string `json:"id"`
+	Message        T      `json:"payload"`
+	UserID         string `json:"user_id"`
+	DomainID       int64  `json:"domain_id"`
+	Echo           bool   `json:"echo"`
+	ConversationID string `json:"conversation_id"`
+	jwtPayload     string `json:"-"`
+	deviceID       string `json:"-"`
+	Type           string `json:"-"`
+	via            string `json:"-"`
 }
 
 type IMBotControlGrantedEvent struct {
-	ThreadID    string `json:"thread_id"`
-	DomainID    int    `json:"domain_id"`
-	MemberID    string `json:"member_id"`
-	AutoLeave   bool   `json:"auto_leave"`
-	IsResume    bool   `json:"is_resume"`
-	ReleasedSub int    `json:"released_sub"`
-	Sub         int    `json:"sub"`
-	Reason      string `json:"reason"`
+	ThreadID       string `json:"thread_id"`
+	DomainID       int    `json:"domain_id"`
+	MemberID       string `json:"member_id"`
+	AutoLeave      bool   `json:"auto_leave"`
+	IsResume       bool   `json:"is_resume"`
+	ReleasedSub    int    `json:"released_sub"`
+	Sub            int    `json:"sub"`
+	Reason         string `json:"reason"`
+	ConversationID string `json:"conversation_id"`
 }
 
 func (w MessageWrapper[T]) GetID() string                 { return w.ID }
@@ -185,6 +188,7 @@ func (w MessageWrapper[T]) DeviceID() string              { return w.deviceID }
 func (w *MessageWrapper[T]) SetDeviceID(deviceID string)  { w.deviceID = deviceID }
 func (w *MessageWrapper[T]) SetVia(via string)            { w.via = via }
 func (w MessageWrapper[T]) Via() string                   { return w.via }
+func (w MessageWrapper[T]) GetConversationID() string     { return w.ConversationID }
 
 // Message описує вкладений об'єкт повідомлення
 type Message struct {
@@ -287,3 +291,9 @@ func (b BotControlReleased) MessageID() string       { return "" }
 func (b BotControlReleased) Sender() ImEndpoint      { return ImEndpoint{} }
 func (b BotControlReleased) Receivers() []ImEndpoint { return nil }
 func (b BotControlReleased) Message() Message        { return Message{} }
+
+type RemoveAllSessionsResponse struct {
+	ThreadID       string `json:"thread_id" db:"thread_id"`
+	MemberID       string `json:"member_id" db:"member_id"`
+	ConversationID string `json:"conversation_id" db:"conversation_id"`
+}

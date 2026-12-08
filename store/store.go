@@ -39,13 +39,14 @@ type SocketSessionStore interface {
 }
 
 type SessionStore interface {
-	Touch(id, appID string) (*int, error)
+	Touch(id, appID, conversationID string) (*int, error)
 	Remove(id, appID string) error
 	Release(id, appID string, consumedUpTo model.IMConsumedUpTo) error
 	Consumed(id, kind string, at int64) (bool, error)
 	PruneConsumed(olderThan time.Duration) error
 	RemoveByThread(threadID string) error
 	RemoveAll(appID string) error
+	RemoveAllReturning(ctx context.Context, appID string) ([]*model.RemoveAllSessionsResponse, *model.AppError)
 }
 
 type CacheStore interface {

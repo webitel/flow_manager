@@ -1,6 +1,7 @@
 package sqlstore
 
 import (
+	"context"
 	"time"
 
 	"github.com/webitel/flow_manager/model"
@@ -16,19 +17,27 @@ func NewSQLSessionStore(sqlStore SqlStore) store.SessionStore {
 	return s
 }
 
-func (s *SQLSessionStore) Touch(id, appID string) (*int, error) {
-	i, err := s.GetMaster().SelectNullInt(`insert into flow.session(id, app_id)
-values (:Id, :AppId)
+func (s *SQLSessionStore) Touch(id, appID, conversationID string) (*int, error) {
+	i, err := s.GetMaster().SelectNullInt(`insert into flow.session(id, app_id, conversation_id)
+values (:Id, :AppId, nullif(:ConversationID, ''))
 on conflict (id)
     DO UPDATE SET seq = session.seq + 1,
                   updated_at = now()
     where session.app_id=:AppId
 returning session.seq`, map[string]any{
-		"Id":    id,
-		"AppId": appID,
+		"Id":             id,
+		"AppId":          appID,
+		"ConversationID": conversationID,
 	})
+
 	if err != nil {
-		return nil, model.NewAppError("SQLSessionStore.Touch", "store.sql_session.app_error", nil, err.Error(), extractCodeFromErr(err))
+		return nil, model.NewAppError(
+			"SQLSessionStore.Touch",
+			"store.sql_session.app_error",
+			nil,
+			err.Error(),
+			extractCodeFromErr(err),
+		)
 	}
 
 	if i.Valid {
@@ -146,6 +155,37 @@ where id like :Prefix`, map[string]any{
 	}
 
 	return nil
+}
+
+func (s *SQLSessionStore) RemoveAllReturning(ctx context.Context, appID string) ([]*model.RemoveAllSessionsResponse, *model.AppError) {
+	const stmt = `
+		with sessions_del as (
+			delete from "flow"."session"
+			where "app_id" = :AppID
+			returning id, conversation_id
+		)
+		select
+			split_part(d.id, 1) as thread_id,
+			split_part(d.id, 2) as member_id,
+			coalesce(d.conversation_id::text, '') as conversation_id
+		from sessions_del as d;
+	`
+	args := map[string]any{
+		"AppID": appID,
+	}
+
+	var result []*model.RemoveAllSessionsResponse
+	if _, err := s.GetMaster().WithContext(ctx).Select(&result, stmt, args); err != nil {
+		return nil, model.NewAppError(
+			"SQLSessionStore.RemoveAllReturning",
+			"store.sql_session.remove_all.app_error",
+			nil,
+			err.Error(),
+			extractCodeFromErr(err),
+		)
+	}
+
+	return result, nil
 }
 
 func (s *SQLSessionStore) RemoveAll(appID string) error {

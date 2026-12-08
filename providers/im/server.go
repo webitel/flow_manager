@@ -1,8 +1,10 @@
 package im
 
 import (
+	"context"
 	"crypto/tls"
 	"fmt"
+	"net/http"
 	"strconv"
 	"sync"
 	"time"
@@ -26,13 +28,33 @@ const (
 )
 
 type SessionStore interface {
-	Touch(id, appID string) (*int, error)
+	Touch(id, appID, conversationID string) (*int, error)
 	Remove(id, appID string) error
 	Release(id, appID string, consumedUpTo model.IMConsumedUpTo) error
 	Consumed(id, kind string, at int64) (bool, error)
 	PruneConsumed(olderThan time.Duration) error
 	RemoveByThread(threadID string) error
 	RemoveAll(appID string) error
+	RemoveAllReturning(ctx context.Context, appID string) ([]*model.RemoveAllSessionsResponse, *model.AppError)
+}
+
+type FlowReporter interface {
+	ReportLost(ctx context.Context, threadID, memberID, conversationID string) error
+	ReportLostBatch(ctx context.Context, sessions []*model.RemoveAllSessionsResponse) error
+}
+
+var _ FlowReporter = (*noopFlowReporter)(nil)
+
+type noopFlowReporter struct{}
+
+func NewNoopReporter() *noopFlowReporter { return &noopFlowReporter{} }
+
+func (r *noopFlowReporter) ReportLost(ctx context.Context, threadID, memberID, conversationID string) error {
+	return nil
+}
+
+func (r *noopFlowReporter) ReportLostBatch(ctx context.Context, sessions []*model.RemoveAllSessionsResponse) error {
+	return nil
 }
 
 type server struct {
@@ -53,9 +75,18 @@ type server struct {
 	// FM локально резюмить parent (див. resumeParentOf). Ідемпотентно з майбутнім
 	// owner-грантом (той побачить parent уже running → no-op).
 	pushParent sync.Map // map[string]string
+
+	reporter FlowReporter
 }
 
-func NewServer(id, consulAddr string, receiver <-chan any, log *wlog.Logger, t *tls.Config, store SessionStore) model.Server {
+func NewServer(
+	id, consulAddr string,
+	receiver <-chan any,
+	log *wlog.Logger,
+	t *tls.Config,
+	store SessionStore,
+	reporter FlowReporter,
+) model.Server {
 	client := NewClient(consulAddr, log, t)
 	fabric := NewGateHandlerFactory(
 		NewFacebookGateHandler(client),
@@ -71,30 +102,40 @@ func NewServer(id, consulAddr string, receiver <-chan any, log *wlog.Logger, t *
 		stopped:         make(chan struct{}),
 		client:          client,
 		sessionStore:    store,
-		connectionStore: NewConnectionStore(log),
+		connectionStore: NewConnectionStore(log, reporter),
 		log:             log,
 		gateFactory:     fabric,
+		reporter:        reporter,
 	}
 }
 
 func (s *server) Name() string { return "IM" }
 
 func (s *server) Start() *model.AppError {
+	var appErr *model.AppError
+
 	s.startOnce.Do(func() {
-		err := s.client.Start()
-		if err != nil {
-			panic(err)
+		if err := s.client.Start(); err != nil {
+			appErr = model.NewAppError(
+				"IM.Start",
+				"im.server.start.im_client",
+				nil,
+				err.Error(),
+				http.StatusInternalServerError,
+			)
+
+			return
 		}
 
-		err = s.sessionStore.RemoveAll(s.id)
-		if err != nil {
-			panic(err)
+		if err := s.cleanupSessions(context.Background()); err != nil {
+			s.log.Error("cleaning up previous start sessions", wlog.Err(err))
 		}
 
 		go s.pruneConsumedRecords()
 		go s.listen()
 	})
-	return nil
+
+	return appErr
 }
 
 // pruneConsumedRecords drops expired consumption records on start and then periodically, until
@@ -118,13 +159,36 @@ func (s *server) pruneConsumedRecords() {
 
 func (s *server) Stop() {
 	close(s.didFinishListen)
+
+	if err := s.cleanupSessions(context.Background()); err != nil {
+		s.log.Error("gracefully cleanup sessions", wlog.Err(err))
+	}
+
 	s.client.Stop()
 
-	err := s.sessionStore.RemoveAll(s.id)
-	if err != nil {
-		s.log.Error("failed to remove session store", wlog.Err(err))
-	}
 	<-s.stopped
+}
+
+func (s *server) cleanupSessions(ctx context.Context) *model.AppError {
+	timeoutCtx, cancel := context.WithTimeout(ctx, time.Second*10)
+	defer cancel()
+
+	sessions, err := s.sessionStore.RemoveAllReturning(timeoutCtx, s.id)
+	if err != nil {
+		return err
+	}
+
+	if err := s.reporter.ReportLostBatch(timeoutCtx, sessions); err != nil {
+		return model.NewAppError(
+			"IM.CleanupSessions",
+			"im.server.cleanup_sessions.report_batch",
+			nil,
+			err.Error(),
+			http.StatusInternalServerError,
+		)
+	}
+
+	return nil
 }
 
 func (s *server) Consume() <-chan model.Connection {
@@ -527,6 +591,7 @@ func (s *server) synthesizeGrantMessage(m model.IMBotControlGrantedEvent, from, 
 			From:     from,
 			To:       []model.ImEndpoint{to},
 		},
+		ConversationID: m.ConversationID,
 	}
 }
 
@@ -643,6 +708,8 @@ func (s *server) nodeMessage(msg model.IMEventWrapper) error {
 		// Plain thread start (no transfer/grant): the first customer message kicks the bot
 		// off. startDialog is idempotent and claims the session, so it will not double-start
 		// or run on another node's session.
+		//
+		// TODO: WMSG-544
 		if err := s.startDialog(compositeSessionID, endpoint, msg, false); err != nil {
 			return err
 		}
@@ -701,13 +768,18 @@ func (s *server) consumedByFinishedDialog(compositeSessionID string, msg model.I
 // it to the schema runner via s.consume. It is shared by the inbound-message path
 // (nodeMessage) and the bot-control-granted path (handleBotControlGranted) so a fresh
 // schema starts identically regardless of what triggered it.
-func (s *server) startDialog(compositeSessionID string, to model.ImEndpoint, msg model.IMEventWrapper, nested bool) error {
+func (s *server) startDialog(
+	compositeSessionID string,
+	to model.ImEndpoint,
+	msg model.IMEventWrapper,
+	nested bool,
+) error {
 	if _, ok := s.connectionStore.Get(compositeSessionID); ok {
 		// A dialog for this thread+bot already exists: do not double-start.
 		return nil
 	}
 
-	seq, err := s.sessionStore.Touch(compositeSessionID, s.id)
+	seq, err := s.sessionStore.Touch(compositeSessionID, s.id, msg.GetConversationID())
 	if err != nil {
 		return err
 	}

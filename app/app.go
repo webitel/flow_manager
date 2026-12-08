@@ -310,6 +310,7 @@ func NewFlowManager() (outApp *FlowManager, outErr error) {
 		fm.log,
 		t,
 		fm.Store.Session(),
+		im.NewNoopReporter(),
 	)
 
 	if err := fm.RegisterServers(); err != nil {

@@ -86,6 +86,8 @@ type Connection struct {
 	observed model.IMConsumedUpTo
 	// completed marks a natural end of the schema (not an error, leave or stop).
 	completed atomic.Bool
+
+	conversationID string
 }
 
 const (
@@ -131,7 +133,9 @@ func newConnection(s *server, id string, to model.ImEndpoint, msg model.IMEventW
 			wlog.String("thread_id", msg.GetPayload().GetThreadID()),
 			wlog.Int64("domain_id", msg.GetDomainID()),
 			wlog.Int("schema_id", schemaId),
+			wlog.String("conversation_id", msg.GetConversationID()),
 		),
+		conversationID: msg.GetConversationID(),
 	}
 
 	if conn.variables == nil {
@@ -153,6 +157,13 @@ func newConnection(s *server, id string, to model.ImEndpoint, msg model.IMEventW
 	conn.observe(msg)
 
 	return conn
+}
+
+func (c *Connection) ConversationID() string {
+	c.RLock()
+	defer c.RUnlock()
+
+	return c.conversationID
 }
 
 // eventMark returns the kind of msg and its time (Unix ms, from the delivery payload), or
@@ -180,6 +191,13 @@ func eventMark(msg model.IMEventWrapper) (string, int64) {
 // as opposed to input from a thread participant.
 func isSystemMessage(m model.Message) bool {
 	return m.System != nil || m.Type == model.IMMessageTypeSystem
+}
+
+func (c *Connection) IsEnded() bool {
+	c.endMu.Lock()
+	defer c.endMu.Unlock()
+
+	return c.ended
 }
 
 // observe counts msg towards observed. The caller holds endMu, or owns c exclusively.

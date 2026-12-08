@@ -1,7 +1,9 @@
 package im
 
 import (
+	"context"
 	"errors"
+	"strconv"
 	"strings"
 	"time"
 
@@ -22,8 +24,41 @@ type ConnectionStore struct {
 	conns *expirable.LRU[string, *Connection]
 }
 
-func NewConnectionStore(log *wlog.Logger) *ConnectionStore {
-	conns := expirable.NewLRU[string, *Connection](cacheClientsSize, nil, cacheExpire)
+func EvictionCallback(reporter FlowReporter, logger *wlog.Logger) func(string, *Connection) {
+	return func(_ string, c *Connection) {
+		if c == nil || c.IsEnded() {
+			return
+		}
+
+		threadID := c.ThreadId()
+		schemaID := c.SchemaId()
+		conversationID := c.ConversationID()
+
+		go func(conn *Connection) {
+			conn.Stop(errors.New("stopping scheme due to cache eviction"))
+
+			ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+			defer cancel()
+
+			if err := reporter.ReportLost(ctx, threadID, strconv.Itoa(schemaID), conversationID); err != nil {
+				logger.Error(
+					"while reporting lost",
+					wlog.Err(err),
+					wlog.String("thread_id", threadID),
+					wlog.Int("schema_id", schemaID),
+					wlog.String("conversation_id", conversationID),
+				)
+			}
+		}(c)
+	}
+}
+
+func NewConnectionStore(log *wlog.Logger, reporter FlowReporter) *ConnectionStore {
+	conns := expirable.NewLRU[string, *Connection](
+		cacheClientsSize,
+		EvictionCallback(reporter, log),
+		cacheExpire,
+	)
 
 	return &ConnectionStore{
 		log:   log,
