@@ -33,6 +33,9 @@ type Connection struct {
 	closeOnce sync.Once
 }
 
+// maxRoutingAddressSize is the RFC 5321 mailbox limit; webitel-emails cuts only longer addresses.
+const maxRoutingAddressSize = 254
+
 // NewConnection needs an event with flow_id. ctx belongs to the server, so the
 // Flow outlives the worker.
 func NewConnection(ctx context.Context, nodeId string, event *InboundMessage, log *wlog.Logger) *Connection {
@@ -135,9 +138,9 @@ func (c *Connection) ThreadId() int64 {
 }
 
 // RoutingFromAddress is the normalized first From of the event, the routing key of the history;
-// "" when From is missing, truncated or not an address.
+// "" when From is missing, longer than an address can be or not an address.
 func RoutingFromAddress(event *InboundMessage) string {
-	if event.Snapshot.FromTruncated || len(event.Snapshot.From) == 0 {
+	if len(event.Snapshot.From) == 0 || len(event.Snapshot.From[0].Address) > maxRoutingAddressSize {
 		return ""
 	}
 
