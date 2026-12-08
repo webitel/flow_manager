@@ -8,7 +8,6 @@ import (
 	"fmt"
 	"os"
 	"reflect"
-	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -27,31 +26,48 @@ type replicaOnly struct {
 
 func (s replicaOnly) GetReplica() *gorp.DbMap { return s.db }
 
-// Uses the actual migrated schema and existing isolated fixtures, never creates replacement tables.
+// Creates its own domain and agents in a transaction that is rolled back. History has
+// no FK to cc_queue, so queue IDs are plain numbers.
 func TestEmailLastBridgedPostgres(t *testing.T) {
-	dsn, domain := os.Getenv("FLOW_TEST_POSTGRES_DSN"), os.Getenv("FLOW_EMAIL_LAST_BRIDGED_DOMAIN_ID")
-	if dsn == "" || domain == "" {
-		t.Skip("set FLOW_TEST_POSTGRES_DSN and FLOW_EMAIL_LAST_BRIDGED_DOMAIN_ID for an em21_step6 database with two agents and queues")
-	}
-	domainId, err := strconv.ParseInt(domain, 10, 64)
-	if err != nil || domainId <= 0 {
-		t.Fatal("invalid fixture domain")
+	dsn := os.Getenv("FLOW_TEST_POSTGRES_DSN")
+	if dsn == "" {
+		t.Skip("set FLOW_TEST_POSTGRES_DSN to a database with the Webitel schema")
 	}
 	db, err := sql.Open("postgres", dsn)
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer db.Close()
-	var database string
-	if err := db.QueryRow(`select current_database()`).Scan(&database); err != nil || !strings.HasPrefix(database, "em21_step6") {
-		t.Fatalf("requires a disposable em21_step6 database: %q, %v", database, err)
+	// One connection keeps the store queries inside the transaction.
+	db.SetMaxOpenConns(1)
+	if _, err := db.Exec(`begin`); err != nil {
+		t.Fatal(err)
 	}
-	var agents, queues pq.Int64Array
-	if err := db.QueryRow(`select
-    array(select id from call_center.cc_agent where domain_id = $1 order by id limit 2),
-    array(select id from call_center.cc_queue where domain_id = $1 and type = 11 order by id limit 2)`, domainId).Scan(&agents, &queues); err != nil || len(agents) != 2 || len(queues) != 2 {
-		t.Fatalf("requires two fixture agents and Email queues: %v, %v, %v", agents, queues, err)
+	defer db.Exec(`rollback`) //nolint:errcheck // the transaction may already be aborted
+	var domainId int64
+	var agents pq.Int64Array
+	if err := db.QueryRow(`with d as (
+    insert into directory.wbt_domain (dc, name, customer_id)
+    select coalesce(max(dc), 0) + 1, 'lastbridged-test', gen_random_uuid() from directory.wbt_domain
+    returning dc
+), a as (
+    insert into directory.wbt_auth (id, dc, auth, created_by)
+    select n, d.dc, 'lastbridged-' || n, n
+    from d, (select (select coalesce(max(id), 0) from directory.wbt_auth) + g as n from generate_series(1, 2) g) ids
+    returning id, dc
+), u as (
+    insert into directory.wbt_user (id, dc, username, password, extension)
+    select a.id, a.dc, 'lastbridged-' || a.id, '!', '9' || a.id from a
+    returning id, dc
+), ag as (
+    insert into call_center.cc_agent (id, user_id, domain_id, created_by)
+    select (select coalesce(max(id), 0) from call_center.cc_agent) + row_number() over (order by u.id), u.id, u.dc, u.id from u
+    returning id
+)
+select (select dc from d), array(select id from ag order by id)`).Scan(&domainId, &agents); err != nil || len(agents) != 2 {
+		t.Fatalf("fixture: %v, %v", agents, err)
 	}
+	queues := []int64{1, 2}
 	wants := make([]model.Variables, len(agents))
 	for i, agent := range agents {
 		var extension string
@@ -65,12 +81,6 @@ left join directory.wbt_user u on u.id = a.user_id and u.dc = a.domain_id where 
 	ctx := context.Background()
 	fields := model.Variables{"owner": "agent_id", "ext": "extension", "queue": "queue_id"}
 	empty := model.Variables{"owner": "", "ext": "", "queue": ""}
-	var ids []int64
-	defer func() {
-		if _, err := db.Exec(`delete from call_center.cc_member_attempt_history where id = any($1::bigint[])`, pq.Array(ids)); err != nil {
-			t.Errorf("cleanup: %v", err)
-		}
-	}()
 	baseId := -time.Now().UnixNano()
 	for i, tc := range []struct {
 		name, result, age                                                                                  string
@@ -94,7 +104,6 @@ left join directory.wbt_user u on u.id = a.user_id and u.dc = a.domain_id where 
 		t.Run(tc.name, func(t *testing.T) {
 			address := fmt.Sprintf("lookup-%d-%d@example.com", -baseId, i)
 			id := baseId + int64(i*2)
-			ids = append(ids, id, id+1)
 			_, err := db.Exec(`insert into call_center.cc_member_attempt_history
     (id, domain_id, channel, queue_id, agent_id, result, joined_at, leaving_at, bridged_at, destination)
 values ($1, $2, 'email', $3, $4, 'processed', now() - interval '1 hour', now() - interval '10 minutes', now() - interval '20 minutes', jsonb_build_object('destination', $5::text))`,
