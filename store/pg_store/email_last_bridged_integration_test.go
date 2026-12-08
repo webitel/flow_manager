@@ -83,11 +83,12 @@ left join directory.wbt_user u on u.id = a.user_id and u.dc = a.domain_id where 
 	empty := model.Variables{"owner": "", "ext": "", "queue": ""}
 	baseId := -time.Now().UnixNano()
 	for i, tc := range []struct {
-		name, result, age                                                                                  string
+		name, result, age, local                                                                           string
 		unbridged, missingAddress, missingAgent, deletedAgent, otherDomain, otherChannel, otherQueue, tied bool
 		latest                                                                                             bool
 	}{
 		{name: "history", result: "processed", age: "5 minutes", latest: true},
+		{name: "space and comma in local part", result: "processed", age: "5 minutes", local: "john doe,jr", latest: true},
 		{name: "processing timeout", result: "processing_timeout", age: "5 minutes", latest: true},
 		{name: "transfer excluded", result: "transfer", age: "5 minutes"},
 		{name: "other result excluded", result: "return", age: "5 minutes"},
@@ -102,7 +103,7 @@ left join directory.wbt_user u on u.id = a.user_id and u.dc = a.domain_id where 
 		{name: "equal timestamps ordered by id", result: "processed", age: "10 minutes", tied: true, latest: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			address := fmt.Sprintf("lookup-%d-%d@example.com", -baseId, i)
+			address := fmt.Sprintf("lookup%s-%d-%d@example.com", tc.local, -baseId, i)
 			id := baseId + int64(i*2)
 			_, err := db.Exec(`insert into call_center.cc_member_attempt_history
     (id, domain_id, channel, queue_id, agent_id, result, joined_at, leaving_at, bridged_at, destination)

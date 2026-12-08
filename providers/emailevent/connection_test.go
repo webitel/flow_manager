@@ -79,8 +79,7 @@ func TestConnectionInitialFromAddress(t *testing.T) {
 		{snapshot: `{"from":[{"address":" Customer@Example.COM "},{"address":"other@example.com"}]}`, want: "customer@example.com"},
 		{snapshot: `{"from":[]}`},
 		{snapshot: `{"from":[{"address":""},{"address":"other@example.com"}]}`},
-		{snapshot: `{"from":[{"address":"not-an-address"}]}`},
-		{snapshot: `{"from":[{"address":"name <a@example.com>"}]}`},
+		{snapshot: `{"from":[{"address":"John Doe@Example.com"}]}`, want: "john doe@example.com"},
 		{snapshot: `{"from":[{"address":"a@example.com"}],"from_truncated":true}`, want: "a@example.com"},
 		{snapshot: `{"from":[{"address":"` + strings.Repeat("a", 243) + `@example.com"}],"from_truncated":true}`},
 	} {
