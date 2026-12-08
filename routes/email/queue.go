@@ -166,7 +166,7 @@ func joinEmailQueue(ctx context.Context, cli emailQueueService, conn emailEventC
 		Priority:        priority,
 		StickyAgentId:   stickyAgentId,
 		ExtraEmailCount: argv.ExtraEmailCount,
-		FromAddress:     model.NormalizeEmailRoutingAddress(conn.InitialFromAddress()),
+		FromAddress:     conn.InitialFromAddress(),
 	}
 
 	res, err := callEmailJoin(ctx, cli, req, rt, conn.Log())
