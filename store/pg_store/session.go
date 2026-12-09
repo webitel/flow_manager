@@ -17,35 +17,29 @@ func NewSQLSessionStore(sqlStore SqlStore) store.SessionStore {
 	return s
 }
 
-func (s *SQLSessionStore) Touch(id, appID, conversationID string) (*int, error) {
-	i, err := s.GetMaster().SelectNullInt(`insert into flow.session(id, app_id, conversation_id)
-values (:Id, :AppId, nullif(:ConversationID, ''))
-on conflict (id)
-    DO UPDATE SET seq = session.seq + 1,
-                  updated_at = now()
-    where session.app_id=:AppId
-returning session.seq`, map[string]any{
-		"Id":             id,
-		"AppId":          appID,
+func (s *SQLSessionStore) Touch(id, appID, conversationID, memberID string) (*int, *model.AppError) {
+	const stmt = `
+		insert into "flow"."session"("id", "app_id", "conversation_id", "member_id")
+		values (:ID, :AppID, nullif(:ConversationID, ''), nullif(:MemberID, ''))
+		on conflict ("id")
+		do update
+		set seq = "session"."seq" + 1,
+			"updated_at" = now()
+		where "session"."app_id" = :AppID
+		returning "session"."seq";
+	`
+
+	var seq *int
+	if err := s.GetMaster().SelectOne(&seq, stmt, map[string]any{
+		"ID":             id,
+		"AppID":          appID,
 		"ConversationID": conversationID,
-	})
-
-	if err != nil {
-		return nil, model.NewAppError(
-			"SQLSessionStore.Touch",
-			"store.sql_session.app_error",
-			nil,
-			err.Error(),
-			extractCodeFromErr(err),
-		)
+		"MemberID":       memberID,
+	}); err != nil {
+		return nil, model.NewAppError("SQLSessionStore.Touch", "store.sql_session.touch.app_err", nil, err.Error(), extractCodeFromErr(err))
 	}
 
-	if i.Valid {
-		val := int(i.Int64)
-		return &val, nil
-	}
-
-	return nil, nil
+	return seq, nil
 }
 
 func (s *SQLSessionStore) Remove(id, appID string) error {
@@ -162,13 +156,15 @@ func (s *SQLSessionStore) RemoveAllReturning(ctx context.Context, appID string) 
 		with sessions_del as (
 			delete from "flow"."session"
 			where "app_id" = :AppID
-			returning id, conversation_id
+			returning id, conversation_id, member_id
 		)
 		select
 			split_part(d.id, 1) as thread_id,
-			split_part(d.id, 2) as member_id,
-			coalesce(d.conversation_id::text, '') as conversation_id
-		from sessions_del as d;
+			d.member_id as member_id,
+			d.conversation_id as conversation_id
+		from sessions_del as d
+		where d.conversation_id is not null and
+			d.member_id is not null;
 	`
 	args := map[string]any{
 		"AppID": appID,

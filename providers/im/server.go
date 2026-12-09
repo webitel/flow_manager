@@ -28,7 +28,7 @@ const (
 )
 
 type SessionStore interface {
-	Touch(id, appID, conversationID string) (*int, error)
+	Touch(id, appID, conversationID, memberID string) (*int, *model.AppError)
 	Remove(id, appID string) error
 	Release(id, appID string, consumedUpTo model.IMConsumedUpTo) error
 	Consumed(id, kind string, at int64) (bool, error)
@@ -779,7 +779,7 @@ func (s *server) startDialog(
 		return nil
 	}
 
-	seq, err := s.sessionStore.Touch(compositeSessionID, s.id, msg.GetConversationID())
+	seq, err := s.sessionStore.Touch(compositeSessionID, s.id, msg.GetConversationID(), to.MemberID)
 	if err != nil {
 		return err
 	}

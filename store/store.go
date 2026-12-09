@@ -39,7 +39,7 @@ type SocketSessionStore interface {
 }
 
 type SessionStore interface {
-	Touch(id, appID, conversationID string) (*int, error)
+	Touch(id, appID, conversationID, memberID string) (*int, *model.AppError)
 	Remove(id, appID string) error
 	Release(id, appID string, consumedUpTo model.IMConsumedUpTo) error
 	Consumed(id, kind string, at int64) (bool, error)
