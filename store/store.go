@@ -40,6 +40,7 @@ type SocketSessionStore interface {
 }
 
 type SessionStore interface {
+	TouchContext(ctx context.Context, id, appID, conversationID, memberID string) (*int, *model.AppError)
 	Touch(id, appID string) (*int, error)
 	Remove(id, appID string) error
 	Release(id, appID string, consumedUpTo model.IMConsumedUpTo) error
