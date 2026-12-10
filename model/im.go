@@ -226,9 +226,43 @@ type MessageFile struct {
 }
 
 type SystemIMMessage struct {
-	Type string `json:"type,omitempty"`
-	Sub  int    `json:"sub"`
+	Type     string         `json:"type,omitempty"`
+	Sub      int            `json:"sub"`
+	Metadata map[string]any `json:"metadata,omitempty"`
 }
+
+// MetadataString returns the metadata value under key as a string, or "" when the key is
+// absent or not a string.
+func (s *SystemIMMessage) MetadataString(key string) string {
+	if s == nil {
+		return ""
+	}
+
+	v, _ := s.Metadata[key].(string)
+
+	return v
+}
+
+// IMSystemTypeIdentityLinked is the system message im-thread writes into the surviving thread
+// when a guest (anonymous) client logs in and its thread membership is handed over to the
+// authenticated contact. The metadata carries the IMIdentityLinked* keys below.
+const IMSystemTypeIdentityLinked string = "identity_linked"
+
+// Metadata keys of an IMSystemTypeIdentityLinked system message.
+const (
+	IMIdentityLinkedSourceMemberID  string = "source_member_id"
+	IMIdentityLinkedSourceSub       string = "source_sub"
+	IMIdentityLinkedTargetMemberID  string = "target_member_id"
+	IMIdentityLinkedTargetContactID string = "target_contact_id"
+	IMIdentityLinkedTargetSub       string = "target_sub"
+	IMIdentityLinkedTargetIss       string = "target_iss"
+	IMIdentityLinkedTargetName      string = "target_name"
+)
+
+// IMEventRoleOwner is the thread role of an owner as carried by im-delivery message events
+// (from.role): im-thread's own numbering, where owner is 4. It differs from the gateway API
+// ThreadRole enum (ROLE_OWNER = 3).
+const IMEventRoleOwner int = 4
 
 func (m Message) GetThreadID() string     { return m.ThreadID }
 func (m Message) MessageID() string       { return m.ID }
@@ -251,6 +285,7 @@ type ImEndpoint struct {
 	Name     string `json:"name"`
 	MemberID string `json:"member_id"`
 	Role     int    `json:"role"`
+	IsBot    bool   `json:"is_bot"`
 }
 
 func (e *ImEndpoint) GateType() IMGateType { return IMGateTypeFromString(e.Issuer) }
