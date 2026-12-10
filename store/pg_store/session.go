@@ -1,6 +1,7 @@
 package sqlstore
 
 import (
+	"context"
 	"time"
 
 	"github.com/webitel/flow_manager/model"
@@ -14,6 +15,45 @@ type SQLSessionStore struct {
 func NewSQLSessionStore(sqlStore SqlStore) store.SessionStore {
 	s := &SQLSessionStore{sqlStore}
 	return s
+}
+
+func (s *SQLSessionStore) TouchContext(
+	ctx context.Context,
+	id, appID, conversationID, memberID string,
+) (*int, *model.AppError) {
+	const stmt = `
+		insert into "flow"."session" ("id", "app_id", "conversation_id", "member_id")
+		values (:ID, :AppID, nullif(:ConversationID::text, '')::uuid, nullif(:MemberID::text, '')::uuid)
+		on conflict (id)
+		do update
+		set "seq" = "session"."seq" + 1,
+			"updated_at" = now()
+		where "session"."app_id" = :AppID
+		returning "session"."seq";
+	`
+
+	seq, err := s.GetMaster().WithContext(ctx).SelectNullInt(stmt, map[string]any{
+		"ID":             id,
+		"AppID":          appID,
+		"ConversationID": conversationID,
+		"MemberID":       memberID,
+	})
+
+	if err != nil {
+		return nil, model.NewAppError(
+			"SQLSessionStore.TouchContext",
+			"store.sql_session.touch.app_err",
+			nil,
+			err.Error(),
+			extractCodeFromErr(err),
+		)
+	}
+
+	if !seq.Valid {
+		return nil, nil
+	}
+
+	return model.NewInt(int(seq.Int64)), nil
 }
 
 func (s *SQLSessionStore) Touch(id, appID string) (*int, error) {

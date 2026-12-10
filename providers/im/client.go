@@ -22,17 +22,18 @@ const (
 )
 
 type Client struct {
-	consulAddr      string
-	startOnce       sync.Once
-	messageService  *wbt.Client[p.MessageClient]
-	threadService   *wbt.Client[p.ThreadManagementClient]
-	accountService  *wbt.Client[p.AccountClient]
-	th              *wbt.Client[t.ThreadManagementClient]
-	facebookService *wbt.Client[providers.FacebookServiceClient]
-	viberService    *wbt.Client[providers.ViberServiceClient]
-	log             *wlog.Logger
-	ctx             context.Context
-	tls             *tls.Config
+	consulAddr          string
+	startOnce           sync.Once
+	messageService      *wbt.Client[p.MessageClient]
+	threadService       *wbt.Client[p.ThreadManagementClient]
+	accountService      *wbt.Client[p.AccountClient]
+	th                  *wbt.Client[t.ThreadManagementClient]
+	facebookService     *wbt.Client[providers.FacebookServiceClient]
+	viberService        *wbt.Client[providers.ViberServiceClient]
+	conversationService *wbt.Client[t.ConversationServiceClient]
+	log                 *wlog.Logger
+	ctx                 context.Context
+	tls                 *tls.Config
 }
 
 func NewClient(consulAddr string, log *wlog.Logger, t *tls.Config) *Client {
@@ -88,6 +89,17 @@ func (cm *Client) Start() error {
 
 		if cm.viberService, err = wbt.NewClient(cm.consulAddr, ServiceNameGateway, providers.NewViberServiceClient, opts...); err != nil {
 			cm.log.Error("creating IM viber service connection", wlog.Err(err))
+			return
+		}
+
+		if cm.conversationService, err = wbt.NewClient(
+			cm.consulAddr,
+			ServiceNameThread,
+			t.NewConversationServiceClient,
+			opts...,
+		); err != nil {
+			cm.log.Error("creating im thread service connection", wlog.Err(err))
+
 			return
 		}
 	})

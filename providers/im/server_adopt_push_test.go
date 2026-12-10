@@ -17,7 +17,14 @@ import (
 
 const testThreadID = "85a27368-d03f-41e3-8f96-92d64c30c23e"
 
+var _ SessionStore = (*fakeSessionStore)(nil)
+
 type fakeSessionStore struct{}
+
+// TouchContext implements [SessionStore].
+func (fakeSessionStore) TouchContext(ctx context.Context, id string, appID string, conversationID string, memberID string) (*int, *model.AppError) {
+	return nil, nil
+}
 
 func (fakeSessionStore) Touch(string, string) (*int, error) {
 	seq := 1
