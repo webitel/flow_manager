@@ -54,10 +54,10 @@ func (r *Router) cancelQueue(ctx context.Context, scope *flow.Flow, conn Dialog,
 }
 
 func (r *Router) joinQueue(ctx context.Context, scope *flow.Flow, conn Dialog, args any) (model.Response, *model.AppError) {
-	var q QueueJoinArg
-	var wCancel context.CancelFunc
-	var wCtx context.Context
-	var stickyAgentId int32
+	var (
+		q             QueueJoinArg
+		stickyAgentId int32
+	)
 
 	if err := r.Decode(scope, args, &q); err != nil {
 		return nil, err
@@ -80,7 +80,7 @@ func (r *Router) joinQueue(ctx context.Context, scope *flow.Flow, conn Dialog, a
 		}
 	}
 
-	wCtx, wCancel = context.WithCancel(ctx)
+	wCtx, wCancel := context.WithCancel(ctx)
 
 	if len(q.Timers) > 0 {
 		for k, t := range q.Timers {
@@ -133,11 +133,12 @@ func (r *Router) joinQueue(ctx context.Context, scope *flow.Flow, conn Dialog, a
 			Id:   q.Queue.Id,
 			Name: q.Queue.Name,
 		},
-		Priority:      q.Priority,
-		BucketId:      q.Bucket.Id,
-		Variables:     conn.DumpExportVariables(),
-		DomainId:      conn.DomainId(),
-		StickyAgentId: stickyAgentId,
+		Priority:       q.Priority,
+		BucketId:       q.Bucket.Id,
+		Variables:      conn.DumpExportVariables(),
+		DomainId:       conn.DomainId(),
+		StickyAgentId:  stickyAgentId,
+		ConversationId: conn.ConversationID(),
 		Thread: &cc.IMJoinToQueueRequest_ThreadInfo{
 			From: &cc.IMJoinToQueueRequest_Endpoint{
 				Name:     from.Name,

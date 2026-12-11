@@ -539,6 +539,7 @@ type Call interface {
 	Dump()
 	IVRQueueId() *int
 	TransferSchemaId() *int
+	MobileSchemaId() *int
 	TransferQueueId() int
 	IsBlindTransferQueue() bool
 	TransferAgentId() int
@@ -753,4 +754,9 @@ type RecordSessionArgs struct {
 	FollowTransfer bool
 	Force          bool
 	PathVar        string
+	StartedVar     string
+}
+
+func RecordSessionStartedVar(pathVar string) string {
+	return pathVar + "_started"
 }

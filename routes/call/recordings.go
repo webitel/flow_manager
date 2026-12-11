@@ -44,7 +44,8 @@ type RecordSessionArg struct {
 }
 
 func (a *RecordSessionArg) Normalize() {
-	if strings.TrimSpace(a.Type) == "" {
+	a.Type = strings.ToLower(strings.TrimSpace(a.Type))
+	if a.Type == "" {
 		a.Type = defaultRecordSessionFormat
 	}
 
@@ -62,8 +63,8 @@ func (a *RecordSessionArg) PathVar() string {
 	return cmp.Or(strings.TrimSpace(a.SetVar), defaultRecordingVarName)
 }
 
-func (a *RecordSessionArg) ToRequest() *model.RecordSessionArgs {
-	return &model.RecordSessionArgs{
+func (a *RecordSessionArg) ToRequest(get func(string) (string, bool)) *model.RecordSessionArgs {
+	req := &model.RecordSessionArgs{
 		Name:           a.Name,
 		Format:         a.Type,
 		MinSec:         a.MinSec,
@@ -73,6 +74,17 @@ func (a *RecordSessionArg) ToRequest() *model.RecordSessionArgs {
 		Force:          a.Force,
 		PathVar:        a.PathVar(),
 	}
+
+	if a.Type == defaultRecordSessionFormat {
+		return req
+	}
+
+	req.StartedVar = model.RecordSessionStartedVar(req.PathVar)
+	if _, started := get(req.StartedVar); !started {
+		req.Force = true
+	}
+
+	return req
 }
 
 func (r *Router) recordFile(ctx context.Context, scope *flow.Flow, call model.Call, args any) (model.Response, *model.AppError) {
@@ -119,7 +131,7 @@ func (r *Router) recordSession(ctx context.Context, scope *flow.Flow, call model
 		return call.RecordSessionStop(ctx, argv.PathVar())
 	}
 
-	return call.RecordSession(ctx, argv.ToRequest())
+	return call.RecordSession(ctx, argv.ToRequest(call.Get))
 }
 
 func (r *Router) startRecordAllCalls(ctx context.Context, call model.Call) *model.AppError {

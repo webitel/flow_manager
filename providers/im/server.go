@@ -1,6 +1,7 @@
 package im
 
 import (
+	"context"
 	"crypto/tls"
 	"fmt"
 	"strconv"
@@ -26,6 +27,7 @@ const (
 )
 
 type SessionStore interface {
+	TouchContext(ctx context.Context, id, appID, conversationID, memberID string) (*int, *model.AppError)
 	Touch(id, appID string) (*int, error)
 	Remove(id, appID string) error
 	Release(id, appID string, consumedUpTo model.IMConsumedUpTo) error
@@ -707,17 +709,26 @@ func (s *server) startDialog(compositeSessionID string, to model.ImEndpoint, msg
 		return nil
 	}
 
-	seq, err := s.sessionStore.Touch(compositeSessionID, s.id)
+	log := s.log.With(
+		wlog.String("id", compositeSessionID),
+		wlog.String("thread_id", msg.GetPayload().GetThreadID()),
+		wlog.String("message_id", msg.GetPayload().MessageID()),
+	)
+
+	seq, err := s.sessionStore.TouchContext(
+		context.Background(),
+		compositeSessionID,
+		s.id,
+		msg.GetPayload().GetConversationID(),
+		to.MemberID,
+	)
+
 	if err != nil {
 		return err
 	}
 
 	if seq == nil {
-		s.log.Warn("session owned by another node, skipping dialog start",
-			wlog.String("id", compositeSessionID),
-			wlog.String("thread_id", msg.GetPayload().GetThreadID()),
-			wlog.String("message_id", msg.GetPayload().MessageID()),
-		)
+		log.Warn("session owned by another node, skipping dialog start")
 
 		return nil
 	}
@@ -727,7 +738,7 @@ func (s *server) startDialog(compositeSessionID string, to model.ImEndpoint, msg
 	}
 
 	if *seq > 1 {
-		s.log.Warn("received message with sequance thread ID", wlog.Int("sequance", *seq))
+		log.Warn("received message with sequance thread id", wlog.Int("sequance", *seq))
 	}
 
 	dialog := newConnection(s, compositeSessionID, to, msg, nested)
@@ -738,6 +749,7 @@ func (s *server) startDialog(compositeSessionID string, to model.ImEndpoint, msg
 		wlog.String("session_id", compositeSessionID),
 		wlog.String("bot_sub", to.Sub),
 	)
+
 	s.consume <- dialog
 
 	return nil

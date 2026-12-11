@@ -86,6 +86,8 @@ type Connection struct {
 	observed model.IMConsumedUpTo
 	// completed marks a natural end of the schema (not an error, leave or stop).
 	completed atomic.Bool
+
+	conversationID string
 }
 
 const (
@@ -180,6 +182,27 @@ func eventMark(msg model.IMEventWrapper) (string, int64) {
 // as opposed to input from a thread participant.
 func isSystemMessage(m model.Message) bool {
 	return m.System != nil || m.Type == model.IMMessageTypeSystem
+}
+
+func (c *Connection) ConversationID() string {
+	c.RLock()
+	defer c.RUnlock()
+
+	return c.conversationID
+}
+
+func (c *Connection) SetConversationID(id string) {
+	c.Lock()
+	defer c.Unlock()
+
+	c.conversationID = id
+}
+
+func (c *Connection) StartMessageID() string {
+	c.RLock()
+	defer c.RUnlock()
+
+	return c.msg.ID
 }
 
 // observe counts msg towards observed. The caller holds endMu, or owns c exclusively.
@@ -790,6 +813,27 @@ func (c *Connection) DumpExportVariables() map[string]string {
 	return out
 }
 
+func (c *Connection) BeginConversation(ctx context.Context, threadID, memberID, startMessageID string, domainID int32) (string, *model.AppError) {
+	response, err := c.srv.client.conversationService.Api.BeginConversation(ctx, &t.BeginConversationRequest{
+		ThreadId:       threadID,
+		MemberId:       memberID,
+		DomainId:       domainID,
+		StartMessageId: startMessageID,
+	})
+
+	if err != nil {
+		return "", model.NewAppError(
+			"IM",
+			"im.connection.begin_conversation.api",
+			nil,
+			err.Error(),
+			http.StatusInternalServerError,
+		)
+	}
+
+	return response.ConversationId, nil
+}
+
 func (c *Connection) ReceiveMessage(ctx context.Context, name string, timeout, messageTimeout int) ([]string, *model.AppError) {
 	msgs, err := c.receive(ctx, timeout)
 	if err != nil {
@@ -980,14 +1024,18 @@ func convertToProtoButtons(src []model.KeyboardButton) []*p.KeyboardButton {
 }
 
 func (c *Connection) Complete(id string) {
-	_, e := c.srv.client.th.Api.CompleteBotControl(metadata.NewOutgoingContext(context.Background(), c.hdrs), &t.CompleteBotControlRequest{
-		ThreadId: c.threadId,
-		DomainId: int32(c.domainId),
-		MemberId: id,
-	})
+	_, err := c.srv.client.th.Api.CompleteBotControl(
+		metadata.NewOutgoingContext(context.Background(), c.hdrs),
+		&t.CompleteBotControlRequest{
+			ThreadId:       c.threadId,
+			DomainId:       int32(c.domainId),
+			MemberId:       id,
+			ConversationId: c.ConversationID(),
+		},
+	)
 
-	if e != nil {
-		c.log.Error(e.Error())
+	if err != nil {
+		c.log.Error(err.Error())
 	}
 }
 

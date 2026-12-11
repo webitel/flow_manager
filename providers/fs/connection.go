@@ -22,6 +22,8 @@ const (
 	HEADER_DOMAIN_ID  = "variable_sip_h_X-Webitel-Domain-Id"
 	HEADER_USER_ID    = "variable_sip_h_X-Webitel-User-Id"
 	HEADER_GATEWAY_ID = "variable_sip_h_X-Webitel-Gateway-Id"
+	HEADER_ORIGIN     = "variable_sip_h_X-Webitel-Origin"
+	HEADER_SCHEMA_ID  = "variable_sip_h_X-Webitel-Schema-Id"
 
 	HEADER_CONTEXT_NAME              = "Channel-Context"
 	HEADER_ID_NAME                   = "Unique-ID"
@@ -65,6 +67,7 @@ type Connection struct {
 	direction            model.CallDirection
 	gatewayId            int
 	domainId             int64
+	origin               string
 	domainName           string
 	from                 *model.CallEndpoint
 	to                   *model.CallEndpoint
@@ -76,6 +79,8 @@ type Connection struct {
 	transferQueue        int
 	transferAgent        int
 	isBlindTransferQueue bool
+	// mobileSchema is the routing schema of a call from the mobile bridge.
+	mobileSchema int
 
 	userId           int
 	meetingId        string
@@ -140,6 +145,7 @@ func newConnection(baseConnection *eventsocket.Connection, dump *eventsocket.Eve
 	)
 	connection.initIvrQueue(dump)
 	connection.initTransferSchema(dump)
+	connection.initMobile(dump)
 	connection.setCallInfo(dump)
 	connection.updateVariablesFromEvent(dump)
 	connection.initTransferQueue(dump)
@@ -180,6 +186,46 @@ func (c *Connection) initTransferExportVariables(event *eventsocket.Event) {
 	}
 
 	c.exportVariables = append(c.exportVariables, resolveExportVariables(event.Header)...)
+}
+
+// originMobile marks a call placed by the mobile bridge. OpenSIPS sets it
+// only on calls that come from the bridge and strips it, with the schema
+// and domain headers, from every other source: the bridge has already
+// checked who the client is and which schema of its domain the call goes
+// to.
+const originMobile = "mobile"
+
+// originIM marks a call placed from an IM client.
+const originIM = "im"
+
+// initMobile reads the schema of a call from the mobile bridge. It is only
+// that when nothing else identifies the call: one with a gateway or a user
+// behind it is routed as one, whatever its headers say.
+func (c *Connection) initMobile(event *eventsocket.Event) {
+	if event.Get(HEADER_ORIGIN) != originMobile || c.direction != model.CallDirectionInbound {
+		return
+	}
+
+	if c.gatewayId != 0 || c.userId != 0 {
+		return
+	}
+
+	if id, err := strconv.Atoi(event.Get(HEADER_SCHEMA_ID)); err == nil && id > 0 {
+		c.mobileSchema = id
+	}
+}
+
+// MobileSchemaId is the schema a call from the mobile bridge is routed to,
+// nil for any other call. The schema is looked up within the call's domain,
+// so it can only ever be one of that domain's.
+func (c *Connection) MobileSchemaId() *int {
+	if c.mobileSchema == 0 {
+		return nil
+	}
+
+	id := c.mobileSchema
+
+	return &id
 }
 
 func (c *Connection) IsBlindTransferQueue() bool {
@@ -244,8 +290,9 @@ func (c *Connection) setCallInfo(dump *eventsocket.Event) {
 	c.transfer = dump.Get("variable_transfer_source") != ""
 	c.webCall = dump.Get("variable_wbt_web_call")
 	c.meetingId = c.GetVariable("variable_sip_h_X-Webitel-Meeting")
+	c.origin = dump.Get(HEADER_ORIGIN)
 
-	if dump.Get("variable_sip_h_X-Webitel-Origin") == "request" && dump.Get("variable_grpc_originate_success") == "true" {
+	if c.origin == "request" && dump.Get("variable_grpc_originate_success") == "true" {
 		c.originateRequest = true
 	}
 
@@ -291,6 +338,17 @@ func (c *Connection) setCallInfo(dump *eventsocket.Event) {
 			c.from.Number = dump.Get("Caller-Caller-ID-Number")
 		}
 		// fmt.Println(direction)
+	} else if c.mobileSchema != 0 {
+		// The caller is a client of the mobile app; the bridge names it by
+		// its contact.
+		c.from.Type = model.CallEndpointTypeDestination
+		c.from.Number = dump.Get("Caller-Caller-ID-Number")
+		c.from.Name = dump.Get("Caller-Caller-ID-Name")
+
+		c.to = &model.CallEndpoint{
+			Type:   model.CallEndpointTypeDestination,
+			Number: c.destination,
+		}
 	} else if c.webCall != "" && c.transferSchema != 0 {
 		c.to = &model.CallEndpoint{
 			Type:   model.CallEndpointTypeDestination,
@@ -298,6 +356,11 @@ func (c *Connection) setCallInfo(dump *eventsocket.Event) {
 			Name:   dump.Get("Caller-Orig-Caller-ID-Name"),
 			Number: dump.Get("Caller-Orig-Caller-ID-Number"),
 		}
+	} else if c.origin == originIM {
+		c.from.Type = "im"
+		c.from.Number = dump.Get("Caller-Caller-ID-Number")
+		c.from.Name = dump.Get("Caller-Caller-ID-Name")
+		c.webCall = "im" // TODO, fixme, need to check if this is correct, maybe we need to set webCall to "im" only if the call is from IM
 	} else {
 		c.from.Type = "unknown"
 	}

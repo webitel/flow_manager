@@ -144,6 +144,9 @@ func getRemoteEndpoints(r *Router, call model.Call, endpoints model.Applications
 
 			e.Variables = getVars(endpoints[key], e.Variables)
 
+		case "im":
+			e.Variables = getVars(endpoints[key], e.Variables)
+
 		case "user":
 			e.Variables = getVars(endpoints[key], e.Variables)
 			if e.HasPush != nil && *e.HasPush {
