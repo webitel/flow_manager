@@ -32,8 +32,13 @@ type memSessionStore struct {
 	removeErr   error
 }
 
+// UpdateConversationID implements [SessionStore].
+func (m *memSessionStore) UpdateConversationID(ctx context.Context, id, conversationID, appID string) *model.AppError {
+	panic("unimplemented")
+}
+
 // TouchContext implements [SessionStore].
-func (m *memSessionStore) TouchContext(ctx context.Context, id string, appID string, conversationID string, memberID string) (*int, *model.AppError) {
+func (m *memSessionStore) TouchContext(ctx context.Context, id, appID, conversationID, memberID string) (*int, *model.AppError) {
 	panic("unimplemented")
 }
 
@@ -143,7 +148,7 @@ func (m *memSessionStore) RemoveByThread(threadID string) error {
 	return nil
 }
 
-func (m *memSessionStore) RemoveAll(appID string) error {
+func (m *memSessionStore) RemoveAll(appID string) ([]*model.ReportFlowLost, *model.AppError) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 
@@ -153,7 +158,7 @@ func (m *memSessionStore) RemoveAll(appID string) error {
 		}
 	}
 
-	return nil
+	return nil, nil
 }
 
 func (m *memSessionStore) claimOf(id string) (string, bool) {

@@ -157,6 +157,13 @@ func newConnection(s *server, id string, to model.ImEndpoint, msg model.IMEventW
 	return conn
 }
 
+func (c *Connection) Ended() bool {
+	c.endMu.Lock()
+	defer c.endMu.Unlock()
+
+	return c.ended
+}
+
 // eventMark returns the kind of msg and its time (Unix ms, from the delivery payload), or
 // ("", 0) when msg does not count towards the consumption record: a system notice (it never
 // starts a dialog, and its time is not ordered against participant input) or an event that
@@ -866,6 +873,58 @@ func storeMessage(msgs []model.IMEventWrapper) model.IMEventWrapper {
 		}
 	}
 	return msgs[0]
+}
+
+func (c *Connection) ReportFlowLostBatch(ctx context.Context, batch []*model.ReportFlowLost) *model.AppError {
+	if len(batch) == 0 {
+		return nil
+	}
+
+	r := make([]*t.ReportFlowLostRequest, len(batch))
+
+	for i, b := range batch {
+		r[i] = &t.ReportFlowLostRequest{
+			ThreadId:       b.ThreadID,
+			MemberId:       b.MemberID,
+			ConversationId: b.ConversationID,
+		}
+	}
+
+	if _, err := c.srv.client.conversationService.Api.BatchReportFlowLost(ctx, &t.BatchReportFlowLostRequest{
+		Requests: r,
+	}); err != nil {
+		return model.NewAppError(
+			"IM",
+			"im.connection.report_flow_lost_batch.api",
+			nil,
+			err.Error(),
+			http.StatusInternalServerError,
+		)
+	}
+
+	return nil
+}
+
+func (c *Connection) ReportFlowLost(ctx context.Context) *model.AppError {
+	if _, err := c.srv.client.conversationService.Api.ReportFlowLost(ctx, &t.ReportFlowLostRequest{
+		ThreadId:       c.ThreadId(),
+		MemberId:       c.CompleteId(),
+		ConversationId: c.ConversationID(),
+	}); err != nil {
+		return model.NewAppError(
+			"IM",
+			"im.connection.report_flow_lost.api",
+			nil,
+			err.Error(),
+			http.StatusInternalServerError,
+		)
+	}
+
+	return nil
+}
+
+func (c *Connection) UpdateConversationID(ctx context.Context) *model.AppError {
+	return c.srv.sessionStore.UpdateConversationID(ctx, c.Id(), c.ConversationID(), c.srv.id)
 }
 
 func (connection *Connection) SendInteractive(ctx context.Context, interactive model.SendInteractiveRequest) (model.Response, *model.AppError) {
