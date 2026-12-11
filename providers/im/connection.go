@@ -282,6 +282,7 @@ func (c *Connection) setupVariables() {
 	info, err := c.treadInfo(c.srv.client.ctx)
 	if err != nil {
 		c.log.Error("failed to get thread info", wlog.Err(err))
+
 		return
 	}
 
@@ -330,6 +331,7 @@ func (c *Connection) refreshThreadVariable(gen uint64) {
 	raw, mErr := json.Marshal(info)
 	if mErr != nil {
 		c.log.Error("failed to marshal thread info", wlog.Err(mErr))
+
 		return
 	}
 
@@ -552,6 +554,7 @@ func (c *Connection) OnMessage(msg model.IMEventWrapper) {
 
 	if isSystemMessage(msg.GetPayload().Message()) && c.processSystemMessage(msg.GetPayload().Message()) {
 		log.Debug("system message handled by the dialog, not fed to the schema")
+
 		return
 	}
 

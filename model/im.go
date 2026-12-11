@@ -252,9 +252,11 @@ func (s *SystemIMMessage) MetadataString(key string) string {
 		return ""
 	}
 
-	v, _ := s.Metadata[key].(string)
+	if v, ok := s.Metadata[key].(string); ok {
+		return v
+	}
 
-	return v
+	return ""
 }
 
 // IMSystemTypeIdentityLinked is the system message im-thread writes into the surviving thread

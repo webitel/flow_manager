@@ -60,21 +60,25 @@ func (r *recordingMessages) record(method string, to *p.Peer) {
 
 func (r *recordingMessages) SendText(_ context.Context, in *p.SendTextRequest, _ ...grpc.CallOption) (*p.SendTextResponse, error) {
 	r.record("SendText", in.GetTo())
+
 	return &p.SendTextResponse{}, nil
 }
 
 func (r *recordingMessages) SendDocument(_ context.Context, in *p.SendDocumentRequest, _ ...grpc.CallOption) (*p.SendDocumentResponse, error) {
 	r.record("SendDocument", in.GetTo())
+
 	return &p.SendDocumentResponse{}, nil
 }
 
 func (r *recordingMessages) SendSystemMessage(_ context.Context, in *p.SendSystemMessageRequest, _ ...grpc.CallOption) (*p.SendMessageResponse, error) {
 	r.record("SendSystemMessage", in.GetTo())
+
 	return &p.SendMessageResponse{}, nil
 }
 
 func (r *recordingMessages) SendInteractive(_ context.Context, in *p.SendInteractiveMessageRequest, _ ...grpc.CallOption) (*p.SendMessageResponse, error) {
 	r.record("SendInteractive", in.GetTo())
+
 	return &p.SendMessageResponse{}, nil
 }
 
@@ -240,24 +244,37 @@ func TestSends_AddressedByThread(t *testing.T) {
 	sends := map[string]func() *model.AppError{
 		"SendMessage": func() *model.AppError {
 			_, err := c.SendMessage(ctx, model.ChatMessageOutbound{Text: "t", File: file})
+
 			return err
 		},
-		"SendTextMessage": func() *model.AppError { _, err := c.SendTextMessage(ctx, "t"); return err },
+		"SendTextMessage": func() *model.AppError {
+			_, err := c.SendTextMessage(ctx, "t")
+
+			return err
+		},
 		"SendSystemMessage": func() *model.AppError {
 			_, err := c.SendSystemMessage(ctx, model.SystemMessageOutbound{Type: "custom", Text: "t"})
+
 			return err
 		},
 		"SendDocumentMessage": func() *model.AppError {
 			_, err := c.SendDocumentMessage(ctx, model.ChatMessageOutbound{Text: "t", File: file})
+
 			return err
 		},
-		"SendFile": func() *model.AppError { _, err := c.SendFile(ctx, "t", file, "file"); return err },
+		"SendFile": func() *model.AppError {
+			_, err := c.SendFile(ctx, "t", file, "file")
+
+			return err
+		},
 		"SendMenu": func() *model.AppError {
 			_, err := c.SendMenu(ctx, &model.ChatMenuArgs{Text: "t", Buttons: [][]model.ChatButton{{{Text: "a"}}}})
+
 			return err
 		},
 		"SendInteractive": func() *model.AppError {
 			_, err := c.SendInteractive(ctx, model.SendInteractiveRequest{Body: "t"})
+
 			return err
 		},
 	}
@@ -370,6 +387,7 @@ func TestReceive_LinkedClientBeforeAndAfterIdentityLinked(t *testing.T) {
 	}
 
 	after := messageBy(model.ImEndpoint{Sub: jwtSub, Issuer: jwtIss, MemberID: jwtMember, Role: model.IMEventRoleOwner}, "after")
+
 	if got := receiveOne(t, c, func() { c.OnMessage(after) }); len(got) != 1 || got[0] != "after" {
 		t.Fatalf("received %v after identity_linked, want [after]", got)
 	}
@@ -444,6 +462,7 @@ func TestIdentityLinked_RefreshDoesNotBlockListener(t *testing.T) {
 	c.Unlock()
 
 	handled := make(chan struct{})
+
 	go func() {
 		c.OnMessage(identityLinked(guestMember))
 		close(handled)
@@ -506,6 +525,7 @@ func TestIdentityLinked_StaleRefreshDropped(t *testing.T) {
 	c.Unlock()
 
 	done := make(chan struct{})
+
 	go func() {
 		c.refreshThreadVariable(0)
 		close(done)
