@@ -3,6 +3,7 @@ package im
 import (
 	"context"
 	"crypto/tls"
+	"net/http"
 	"sync"
 
 	"google.golang.org/grpc"
@@ -14,6 +15,7 @@ import (
 	p "github.com/webitel/flow_manager/gen/im/api/gateway/v1"
 	providers "github.com/webitel/flow_manager/gen/im/service/provider/v1"
 	t "github.com/webitel/flow_manager/gen/im/service/thread/v1"
+	"github.com/webitel/flow_manager/model"
 )
 
 const (
@@ -120,6 +122,36 @@ func (cm *Client) Start() error {
 	return err
 }
 
+func (cm *Client) BatchReportFlowLost(ctx context.Context, batch []*model.ReportFlowLost) *model.AppError {
+	if len(batch) == 0 {
+		return nil
+	}
+
+	r := make([]*t.ReportFlowLostRequest, len(batch))
+
+	for i, b := range batch {
+		r[i] = &t.ReportFlowLostRequest{
+			ThreadId:       b.ThreadID,
+			MemberId:       b.MemberID,
+			ConversationId: b.ConversationID,
+		}
+	}
+
+	if _, err := cm.conversationService.Api.BatchReportFlowLost(ctx, &t.BatchReportFlowLostRequest{
+		Requests: r,
+	}); err != nil {
+		return model.NewAppError(
+			"IM",
+			"im.client.report_flow_batch.api",
+			nil,
+			err.Error(),
+			http.StatusInternalServerError,
+		)
+	}
+
+	return nil
+}
+
 func (cm *Client) Stop() {
 	cm.log.Debug("stopping " + ServiceNameGateway + " client")
 	_ = cm.messageService.Close()
@@ -139,6 +171,10 @@ func (cm *Client) Stop() {
 
 	if err := cm.customService.Close(); err != nil {
 		cm.log.Error("closing custom service connection gracefully", wlog.Err(err))
+	}
+
+	if err := cm.conversationService.Close(); err != nil {
+		cm.log.Error("closing conversation service gracefully", wlog.Err(err))
 	}
 
 	if cm.identification == nil {

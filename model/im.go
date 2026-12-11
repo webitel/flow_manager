@@ -89,6 +89,9 @@ type IMDialog interface {
 	SetConversationID(id string)
 	ConversationID() string
 	StartMessageID() string
+	ReportFlowLostBatch(ctx context.Context, batch []*ReportFlowLost) *AppError
+	ReportFlowLost(ctx context.Context) *AppError
+	UpdateConversationID(ctx context.Context) *AppError
 }
 
 type AuthSessionQuery struct {
@@ -303,3 +306,9 @@ func (b BotControlReleased) MessageID() string         { return "" }
 func (b BotControlReleased) Sender() ImEndpoint        { return ImEndpoint{} }
 func (b BotControlReleased) Receivers() []ImEndpoint   { return nil }
 func (b BotControlReleased) Message() Message          { return Message{} }
+
+type ReportFlowLost struct {
+	ThreadID       string `json:"thread_id" db:"thread_id"`
+	ConversationID string `json:"conversation_id" db:"conversation_id"`
+	MemberID       string `json:"member_id" db:"member_id"`
+}
