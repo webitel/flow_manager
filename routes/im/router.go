@@ -132,6 +132,10 @@ func (r *Router) runSchema(conn model.Connection, conv Dialog, shId int, ctx con
 	}
 
 	if err != nil {
+		if id := conv.CompleteId(); id != "" {
+			conv.Complete(id, true)
+		}
+
 		return err
 	}
 
@@ -217,7 +221,7 @@ func finishNaturally(conv Dialog) bool {
 	// Природний кінець схеми → pop зі стека контролю. Для owner-бота
 	// thread-service робить CompleteBotControl no-op.
 	if id := conv.CompleteId(); id != "" {
-		conv.Complete(id)
+		conv.Complete(id, false)
 	}
 
 	// Локально повертаємо контроль на призупинену джерельну схему (якщо ця була
