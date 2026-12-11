@@ -47,7 +47,8 @@ type SessionStore interface {
 	Consumed(id, kind string, at int64) (bool, error)
 	PruneConsumed(olderThan time.Duration) error
 	RemoveByThread(threadID string) error
-	RemoveAll(appID string) error
+	RemoveAll(appID string) ([]*model.ReportFlowLost, *model.AppError)
+	UpdateConversationID(ctx context.Context, id, conversationID, appID string) *model.AppError
 }
 
 type CacheStore interface {

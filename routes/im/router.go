@@ -99,6 +99,17 @@ func beginConversation(ctx context.Context, conversationCh chan<- string, errCh 
 	}
 }
 
+func updateConversationID(ctx context.Context, conv Dialog) {
+	go func(ctx context.Context, conv Dialog) {
+		ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), time.Second*5)
+		defer cancel()
+
+		if err := conv.UpdateConversationID(ctx); err != nil {
+			conv.Log().Error("updating conversation id in db after im-thread sync", wlog.Err(err))
+		}
+	}(ctx, conv)
+}
+
 func (r *Router) runSchema(conn model.Connection, conv Dialog, shId int, ctx context.Context) *model.AppError {
 	var (
 		routing           *model.Routing
@@ -146,6 +157,8 @@ func (r *Router) runSchema(conn model.Connection, conv Dialog, shId int, ctx con
 		conn.Set(ctx, model.Variables{
 			model.IMVariableConversationID: conversation,
 		})
+
+		updateConversationID(ctx, conv)
 	case err := <-conversationErrCh:
 		conv.Log().Error("beginning conversation", wlog.Err(err), wlog.String("thread_id", conv.ThreadId()))
 	}
