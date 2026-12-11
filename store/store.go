@@ -40,13 +40,15 @@ type SocketSessionStore interface {
 }
 
 type SessionStore interface {
+	TouchContext(ctx context.Context, id, appID, conversationID, memberID string) (*int, *model.AppError)
 	Touch(id, appID string) (*int, error)
 	Remove(id, appID string) error
 	Release(id, appID string, consumedUpTo model.IMConsumedUpTo) error
 	Consumed(id, kind string, at int64) (bool, error)
 	PruneConsumed(olderThan time.Duration) error
 	RemoveByThread(threadID string) error
-	RemoveAll(appID string) error
+	RemoveAll(appID string) ([]*model.ReportFlowLost, *model.AppError)
+	UpdateConversationID(ctx context.Context, id, conversationID, appID string) *model.AppError
 }
 
 type CacheStore interface {

@@ -1,8 +1,10 @@
 package im
 
 import (
+	"context"
 	"crypto/tls"
 	"fmt"
+	"net/http"
 	"strconv"
 	"sync"
 	"time"
@@ -26,13 +28,15 @@ const (
 )
 
 type SessionStore interface {
+	TouchContext(ctx context.Context, id, appID, conversationID, memberID string) (*int, *model.AppError)
 	Touch(id, appID string) (*int, error)
 	Remove(id, appID string) error
 	Release(id, appID string, consumedUpTo model.IMConsumedUpTo) error
 	Consumed(id, kind string, at int64) (bool, error)
 	PruneConsumed(olderThan time.Duration) error
 	RemoveByThread(threadID string) error
-	RemoveAll(appID string) error
+	RemoveAll(appID string) ([]*model.ReportFlowLost, *model.AppError)
+	UpdateConversationID(ctx context.Context, id, conversationID, appID string) *model.AppError
 }
 
 type server struct {
@@ -80,20 +84,44 @@ func NewServer(id, consulAddr string, receiver <-chan any, log *wlog.Logger, t *
 func (s *server) Name() string { return "IM" }
 
 func (s *server) Start() *model.AppError {
+	var appErr *model.AppError
 	s.startOnce.Do(func() {
-		err := s.client.Start()
-		if err != nil {
-			panic(err)
+		if err := s.client.Start(); err != nil {
+			appErr = model.NewAppError(
+				"IM",
+				"im.server.start.client",
+				nil,
+				err.Error(),
+				http.StatusFailedDependency,
+			)
+
+			return
 		}
 
-		err = s.sessionStore.RemoveAll(s.id)
-		if err != nil {
-			panic(err)
+		ctx, cancel := context.WithTimeout(context.Background(), time.Second*7)
+		defer cancel()
+
+		if err := s.cleanupSessions(ctx); err != nil {
+			s.log.Warn("cleaning sessions from previous start", wlog.Err(err))
 		}
 
 		go s.pruneConsumedRecords()
 		go s.listen()
 	})
+
+	return appErr
+}
+
+func (s *server) cleanupSessions(ctx context.Context) *model.AppError {
+	sessions, err := s.sessionStore.RemoveAll(s.id)
+	if err != nil {
+		return err
+	}
+
+	if err := s.client.BatchReportFlowLost(ctx, sessions); err != nil {
+		return err
+	}
+
 	return nil
 }
 
@@ -118,12 +146,16 @@ func (s *server) pruneConsumedRecords() {
 
 func (s *server) Stop() {
 	close(s.didFinishListen)
+
+	ctx, cancel := context.WithTimeout(context.Background(), time.Second*7)
+	defer cancel()
+
+	if err := s.cleanupSessions(ctx); err != nil {
+		s.log.Warn("cleaning up sessions on stop", wlog.Err(err))
+	}
+
 	s.client.Stop()
 
-	err := s.sessionStore.RemoveAll(s.id)
-	if err != nil {
-		s.log.Error("failed to remove session store", wlog.Err(err))
-	}
 	<-s.stopped
 }
 
@@ -707,17 +739,26 @@ func (s *server) startDialog(compositeSessionID string, to model.ImEndpoint, msg
 		return nil
 	}
 
-	seq, err := s.sessionStore.Touch(compositeSessionID, s.id)
+	log := s.log.With(
+		wlog.String("id", compositeSessionID),
+		wlog.String("thread_id", msg.GetPayload().GetThreadID()),
+		wlog.String("message_id", msg.GetPayload().MessageID()),
+	)
+
+	seq, err := s.sessionStore.TouchContext(
+		context.Background(),
+		compositeSessionID,
+		s.id,
+		msg.GetPayload().GetConversationID(),
+		to.MemberID,
+	)
+
 	if err != nil {
 		return err
 	}
 
 	if seq == nil {
-		s.log.Warn("session owned by another node, skipping dialog start",
-			wlog.String("id", compositeSessionID),
-			wlog.String("thread_id", msg.GetPayload().GetThreadID()),
-			wlog.String("message_id", msg.GetPayload().MessageID()),
-		)
+		log.Warn("session owned by another node, skipping dialog start")
 
 		return nil
 	}
@@ -727,7 +768,7 @@ func (s *server) startDialog(compositeSessionID string, to model.ImEndpoint, msg
 	}
 
 	if *seq > 1 {
-		s.log.Warn("received message with sequance thread ID", wlog.Int("sequance", *seq))
+		log.Warn("received message with sequance thread id", wlog.Int("sequance", *seq))
 	}
 
 	dialog := newConnection(s, compositeSessionID, to, msg, nested)
@@ -738,6 +779,7 @@ func (s *server) startDialog(compositeSessionID string, to model.ImEndpoint, msg
 		wlog.String("session_id", compositeSessionID),
 		wlog.String("bot_sub", to.Sub),
 	)
+
 	s.consume <- dialog
 
 	return nil

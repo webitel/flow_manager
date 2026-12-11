@@ -17,18 +17,30 @@ import (
 
 const testThreadID = "85a27368-d03f-41e3-8f96-92d64c30c23e"
 
+var _ SessionStore = (*fakeSessionStore)(nil)
+
 type fakeSessionStore struct{}
+
+// UpdateConversationID implements [SessionStore].
+func (f fakeSessionStore) UpdateConversationID(ctx context.Context, id, conversationID, appID string) *model.AppError {
+	panic("unimplemented")
+}
+
+// TouchContext implements [SessionStore].
+func (fakeSessionStore) TouchContext(ctx context.Context, id, appID, conversationID, memberID string) (*int, *model.AppError) {
+	return nil, nil
+}
 
 func (fakeSessionStore) Touch(string, string) (*int, error) {
 	seq := 1
 	return &seq, nil
 }
-func (fakeSessionStore) Remove(string, string) error                        { return nil }
-func (fakeSessionStore) Release(string, string, model.IMConsumedUpTo) error { return nil }
-func (fakeSessionStore) Consumed(string, string, int64) (bool, error)       { return false, nil }
-func (fakeSessionStore) PruneConsumed(time.Duration) error                  { return nil }
-func (fakeSessionStore) RemoveByThread(string) error                        { return nil }
-func (fakeSessionStore) RemoveAll(string) error                             { return nil }
+func (fakeSessionStore) Remove(string, string) error                                 { return nil }
+func (fakeSessionStore) Release(string, string, model.IMConsumedUpTo) error          { return nil }
+func (fakeSessionStore) Consumed(string, string, int64) (bool, error)                { return false, nil }
+func (fakeSessionStore) PruneConsumed(time.Duration) error                           { return nil }
+func (fakeSessionStore) RemoveByThread(string) error                                 { return nil }
+func (fakeSessionStore) RemoveAll(string) ([]*model.ReportFlowLost, *model.AppError) { return nil, nil }
 
 type fakeGatewayThreads struct {
 	p.ThreadManagementClient

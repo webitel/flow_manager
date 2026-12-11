@@ -89,6 +89,8 @@ type Connection struct {
 	// relinkGen counts client identity switches (identity_linked), so a slow thread
 	// refresh never overwrites the result of a newer one.
 	relinkGen uint64
+
+	conversationID string
 }
 
 const (
@@ -158,6 +160,13 @@ func newConnection(s *server, id string, to model.ImEndpoint, msg model.IMEventW
 	return conn
 }
 
+func (c *Connection) Ended() bool {
+	c.endMu.Lock()
+	defer c.endMu.Unlock()
+
+	return c.ended
+}
+
 // eventMark returns the kind of msg and its time (Unix ms, from the delivery payload), or
 // ("", 0) when msg does not count towards the consumption record: a system notice (it never
 // starts a dialog, and its time is not ordered against participant input) or an event that
@@ -183,6 +192,27 @@ func eventMark(msg model.IMEventWrapper) (string, int64) {
 // as opposed to input from a thread participant.
 func isSystemMessage(m model.Message) bool {
 	return m.System != nil || m.Type == model.IMMessageTypeSystem
+}
+
+func (c *Connection) ConversationID() string {
+	c.RLock()
+	defer c.RUnlock()
+
+	return c.conversationID
+}
+
+func (c *Connection) SetConversationID(id string) {
+	c.Lock()
+	defer c.Unlock()
+
+	c.conversationID = id
+}
+
+func (c *Connection) StartMessageID() string {
+	c.RLock()
+	defer c.RUnlock()
+
+	return c.msg.ID
 }
 
 // observe counts msg towards observed. The caller holds endMu, or owns c exclusively.
@@ -933,6 +963,27 @@ func (c *Connection) DumpExportVariables() map[string]string {
 	return out
 }
 
+func (c *Connection) BeginConversation(ctx context.Context, threadID, memberID, startMessageID string, domainID int32) (string, *model.AppError) {
+	response, err := c.srv.client.conversationService.Api.BeginConversation(ctx, &t.BeginConversationRequest{
+		ThreadId:       threadID,
+		MemberId:       memberID,
+		DomainId:       domainID,
+		StartMessageId: startMessageID,
+	})
+
+	if err != nil {
+		return "", model.NewAppError(
+			"IM",
+			"im.connection.begin_conversation.api",
+			nil,
+			err.Error(),
+			http.StatusInternalServerError,
+		)
+	}
+
+	return response.ConversationId, nil
+}
+
 func (c *Connection) ReceiveMessage(ctx context.Context, name string, timeout, messageTimeout int) ([]string, *model.AppError) {
 	msgs, err := c.receive(ctx, timeout)
 	if err != nil {
@@ -965,6 +1016,58 @@ func storeMessage(msgs []model.IMEventWrapper) model.IMEventWrapper {
 		}
 	}
 	return msgs[0]
+}
+
+func (c *Connection) ReportFlowLostBatch(ctx context.Context, batch []*model.ReportFlowLost) *model.AppError {
+	if len(batch) == 0 {
+		return nil
+	}
+
+	r := make([]*t.ReportFlowLostRequest, len(batch))
+
+	for i, b := range batch {
+		r[i] = &t.ReportFlowLostRequest{
+			ThreadId:       b.ThreadID,
+			MemberId:       b.MemberID,
+			ConversationId: b.ConversationID,
+		}
+	}
+
+	if _, err := c.srv.client.conversationService.Api.BatchReportFlowLost(ctx, &t.BatchReportFlowLostRequest{
+		Requests: r,
+	}); err != nil {
+		return model.NewAppError(
+			"IM",
+			"im.connection.report_flow_lost_batch.api",
+			nil,
+			err.Error(),
+			http.StatusInternalServerError,
+		)
+	}
+
+	return nil
+}
+
+func (c *Connection) ReportFlowLost(ctx context.Context) *model.AppError {
+	if _, err := c.srv.client.conversationService.Api.ReportFlowLost(ctx, &t.ReportFlowLostRequest{
+		ThreadId:       c.ThreadId(),
+		MemberId:       c.CompleteId(),
+		ConversationId: c.ConversationID(),
+	}); err != nil {
+		return model.NewAppError(
+			"IM",
+			"im.connection.report_flow_lost.api",
+			nil,
+			err.Error(),
+			http.StatusInternalServerError,
+		)
+	}
+
+	return nil
+}
+
+func (c *Connection) UpdateConversationID(ctx context.Context) *model.AppError {
+	return c.srv.sessionStore.UpdateConversationID(ctx, c.Id(), c.ConversationID(), c.srv.id)
 }
 
 func (connection *Connection) SendInteractive(ctx context.Context, interactive model.SendInteractiveRequest) (model.Response, *model.AppError) {
@@ -1116,14 +1219,18 @@ func convertToProtoButtons(src []model.KeyboardButton) []*p.KeyboardButton {
 }
 
 func (c *Connection) Complete(id string) {
-	_, e := c.srv.client.th.Api.CompleteBotControl(metadata.NewOutgoingContext(context.Background(), c.hdrs), &t.CompleteBotControlRequest{
-		ThreadId: c.threadId,
-		DomainId: int32(c.domainId),
-		MemberId: id,
-	})
+	_, err := c.srv.client.th.Api.CompleteBotControl(
+		metadata.NewOutgoingContext(context.Background(), c.hdrs),
+		&t.CompleteBotControlRequest{
+			ThreadId:       c.threadId,
+			DomainId:       int32(c.domainId),
+			MemberId:       id,
+			ConversationId: c.ConversationID(),
+		},
+	)
 
-	if e != nil {
-		c.log.Error(e.Error())
+	if err != nil {
+		c.log.Error(err.Error())
 	}
 }
 

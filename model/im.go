@@ -26,6 +26,11 @@ const CCResultBot string = "bot"
 // trigger or feed a bot schema.
 const IMMessageTypeSystem string = "system"
 
+const (
+	IMVariableThreadID       = "thread_id"
+	IMVariableConversationID = "conversation_id"
+)
+
 // IMConsumedUpTo is how far a finished IM dialog read its thread: the newest event time (Unix
 // ms, from the delivery payload) per event kind. Messages and interactive callbacks reach
 // flow_manager through separate im-delivery pipelines, so their times are only ordered within
@@ -80,6 +85,13 @@ type IMDialog interface {
 	SendInteractive(ctx context.Context, interactive SendInteractiveRequest) (Response, *AppError)
 	GetAuthSession(ctx context.Context, query *AuthSessionQuery) (IMUserInfo, *AppError)
 	HandleGateInfo(ctx context.Context, gateType IMGateType, id string) (*IMGate, *AppError)
+	BeginConversation(ctx context.Context, threadID, memberID, startMessageID string, domainID int32) (string, *AppError)
+	SetConversationID(id string)
+	ConversationID() string
+	StartMessageID() string
+	ReportFlowLostBatch(ctx context.Context, batch []*ReportFlowLost) *AppError
+	ReportFlowLost(ctx context.Context) *AppError
+	UpdateConversationID(ctx context.Context) *AppError
 }
 
 type AuthSessionQuery struct {
@@ -142,6 +154,7 @@ type IMEventWrapper interface {
 }
 
 type IMEvent interface {
+	GetConversationID() string
 	GetThreadID() string
 	MessageID() string
 	Sender() ImEndpoint
@@ -188,20 +201,21 @@ func (w MessageWrapper[T]) Via() string                   { return w.via }
 
 // Message описує вкладений об'єкт повідомлення
 type Message struct {
-	ID          string           `json:"id"`
-	ThreadID    string           `json:"thread_id"`
-	DomainID    int              `json:"domain_id"`
-	From        ImEndpoint       `json:"from"`
-	To          []ImEndpoint     `json:"to"`
-	Text        string           `json:"text"`
-	CreatedAt   int64            `json:"created_at"` // Unix timestamp у мілісекундах
-	Subject     string           `json:"subject"`
-	Description string           `json:"description"`
-	Type        string           `json:"type"`
-	Contact     *Contact         `json:"contact,omitempty"`
-	Location    *Location        `json:"location,omitempty"`
-	Documents   []MessageFile    `json:"documents,omitempty"`
-	System      *SystemIMMessage `json:"system,omitempty"`
+	ID             string           `json:"id"`
+	ConversationID string           `json:"conversation_id,omitempty"`
+	ThreadID       string           `json:"thread_id"`
+	DomainID       int              `json:"domain_id"`
+	From           ImEndpoint       `json:"from"`
+	To             []ImEndpoint     `json:"to"`
+	Text           string           `json:"text"`
+	CreatedAt      int64            `json:"created_at"` // Unix timestamp у мілісекундах
+	Subject        string           `json:"subject"`
+	Description    string           `json:"description"`
+	Type           string           `json:"type"`
+	Contact        *Contact         `json:"contact,omitempty"`
+	Location       *Location        `json:"location,omitempty"`
+	Documents      []MessageFile    `json:"documents,omitempty"`
+	System         *SystemIMMessage `json:"system,omitempty"`
 }
 
 type Contact struct {
@@ -264,11 +278,12 @@ const (
 // ThreadRole enum (ROLE_OWNER = 3).
 const IMEventRoleOwner int = 4
 
-func (m Message) GetThreadID() string     { return m.ThreadID }
-func (m Message) MessageID() string       { return m.ID }
-func (m Message) Sender() ImEndpoint      { return m.From }
-func (m Message) Receivers() []ImEndpoint { return m.To }
-func (m Message) Message() Message        { return m }
+func (m Message) GetConversationID() string { return m.ConversationID }
+func (m Message) GetThreadID() string       { return m.ThreadID }
+func (m Message) MessageID() string         { return m.ID }
+func (m Message) Sender() ImEndpoint        { return m.From }
+func (m Message) Receivers() []ImEndpoint   { return m.To }
+func (m Message) Message() Message          { return m }
 
 type SystemMessageOutbound struct {
 	Type     string         `json:"type"`
@@ -291,34 +306,44 @@ type ImEndpoint struct {
 func (e *ImEndpoint) GateType() IMGateType { return IMGateTypeFromString(e.Issuer) }
 
 type InteractiveCallback struct {
-	DomainID     int
-	ReactedBy    ImEndpoint `json:"reacted_by"`
-	Receiver     ImEndpoint `json:"receiver"`
-	InReplyTo    string     `json:"in_reply_to"`
-	ThreadID     string     `json:"thread_id"`
-	ButtonCode   string     `json:"button_code"`
-	CallbackData string     `json:"callback_data"`
-	ReactedAt    time.Time  `json:"reacted_at"`
+	DomainID       int
+	ConversationID string     `json:"conversation_id,omitempty"`
+	ReactedBy      ImEndpoint `json:"reacted_by"`
+	Receiver       ImEndpoint `json:"receiver"`
+	InReplyTo      string     `json:"in_reply_to"`
+	ThreadID       string     `json:"thread_id"`
+	ButtonCode     string     `json:"button_code"`
+	CallbackData   string     `json:"callback_data"`
+	ReactedAt      time.Time  `json:"reacted_at"`
 }
 
-func (c InteractiveCallback) GetThreadID() string     { return c.ThreadID }
-func (c InteractiveCallback) MessageID() string       { return c.InReplyTo }
-func (c InteractiveCallback) Sender() ImEndpoint      { return c.ReactedBy }
-func (c InteractiveCallback) Message() Message        { return Message{Text: c.ButtonCode} }
-func (c InteractiveCallback) Receivers() []ImEndpoint { return []ImEndpoint{c.Receiver} }
-func (c InteractiveCallback) System() any             { return nil }
+func (c InteractiveCallback) GetConversationID() string { return c.ConversationID }
+func (c InteractiveCallback) GetThreadID() string       { return c.ThreadID }
+func (c InteractiveCallback) MessageID() string         { return c.InReplyTo }
+func (c InteractiveCallback) Sender() ImEndpoint        { return c.ReactedBy }
+func (c InteractiveCallback) Message() Message          { return Message{Text: c.ButtonCode} }
+func (c InteractiveCallback) Receivers() []ImEndpoint   { return []ImEndpoint{c.Receiver} }
+func (c InteractiveCallback) System() any               { return nil }
 
 type BotControlReleased struct {
-	ThreadID     string `json:"thread_id"`
-	DomainID     int64  `json:"domain_id"`
-	MemberID     string `json:"member_id"`
-	NextMemberID string `json:"next_member_id,omitempty"`
-	Reason       string `json:"reason"`
-	Sub          int    `json:"sub"`
+	ConversationID string `json:"conversation_id,omitempty"`
+	ThreadID       string `json:"thread_id"`
+	DomainID       int64  `json:"domain_id"`
+	MemberID       string `json:"member_id"`
+	NextMemberID   string `json:"next_member_id,omitempty"`
+	Reason         string `json:"reason"`
+	Sub            int    `json:"sub"`
 }
 
-func (b BotControlReleased) GetThreadID() string     { return b.ThreadID }
-func (b BotControlReleased) MessageID() string       { return "" }
-func (b BotControlReleased) Sender() ImEndpoint      { return ImEndpoint{} }
-func (b BotControlReleased) Receivers() []ImEndpoint { return nil }
-func (b BotControlReleased) Message() Message        { return Message{} }
+func (b BotControlReleased) GetConversationID() string { return b.ConversationID }
+func (b BotControlReleased) GetThreadID() string       { return b.ThreadID }
+func (b BotControlReleased) MessageID() string         { return "" }
+func (b BotControlReleased) Sender() ImEndpoint        { return ImEndpoint{} }
+func (b BotControlReleased) Receivers() []ImEndpoint   { return nil }
+func (b BotControlReleased) Message() Message          { return Message{} }
+
+type ReportFlowLost struct {
+	ThreadID       string `json:"thread_id" db:"thread_id"`
+	ConversationID string `json:"conversation_id" db:"conversation_id"`
+	MemberID       string `json:"member_id" db:"member_id"`
+}
