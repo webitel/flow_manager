@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"maps"
 	"net/http"
+	"strings"
 
 	"google.golang.org/protobuf/types/known/structpb"
 
@@ -64,6 +65,19 @@ type Gemini struct {
 	Temperature       float32       `json:"temperature"`
 	Language          string        `json:"language"`
 	Vad               *GeminiVad    `json:"vad"`
+	// Hints for the caller-side transcript only; see ai_bots protos/bots.proto.
+	TranscriptionLanguages  []string `json:"transcriptionLanguages"`
+	TranscriptionVocabulary []string `json:"transcriptionVocabulary"`
+	// Live API tuning; see ai_bots protos/bots.proto. Empty = not sent.
+	// ThinkingLevel: MINIMAL, LOW, MEDIUM, HIGH, XHIGH (gemini-4-live; 3.8 rejects it).
+	// TextNormalization: AUTO, ENABLED, DISABLED.
+	ThinkingLevel     string            `json:"thinkingLevel"`
+	TextNormalization string            `json:"textNormalization"`
+	Labels            map[string]string `json:"labels"`
+	// ExtraJson is laid over the Live connect config by ai_bots
+	// (genai.LiveConnectConfig field names). Accepts a JSON object or a
+	// string holding one.
+	ExtraJson         any `json:"extraJson"`
 	SessionResumption *struct {
 		Handle      string `json:"handle"`
 		Transparent bool   `json:"transparent"`
@@ -112,7 +126,6 @@ type Embed struct {
 	Threshold float32 `json:"threshold"`
 	Limit     int32   `json:"limit"`
 	Set       string
-	Tags      []string `json:"tags"`
 }
 
 func (r *router) embed(ctx context.Context, scope *Flow, conn model.Connection, args any) (model.Response, *model.AppError) {
@@ -121,16 +134,12 @@ func (r *router) embed(ctx context.Context, scope *Flow, conn model.Connection, 
 		return model.CallResponseError, err
 	}
 
-	dialogId, _ := r.fm.Callback().DialogByCall(conn.Id())
-
 	embed, err := r.fm.AiBots.Embed().GetContent(ctx, &ai_bots.GetContentRequest{
 		DomainId:  conn.DomainId(),
 		ProfileId: argv.Profile.Id,
 		Query:     argv.Query,
 		Threshold: argv.Threshold,
 		Limit:     argv.Limit,
-		DialogId:  dialogId,
-		Tag:       argv.Tags,
 	})
 	if err != nil {
 		return model.CallResponseError, model.NewAppError("embed", "bot.embed.get_content", nil, err.Error(), http.StatusInternalServerError)
@@ -275,7 +284,6 @@ type Pipeline struct {
 	} `json:"llm"`
 	System       string `json:"system,omitempty"`
 	StartMessage string `json:"startMessage,omitempty"`
-	HalfDuplex   bool   `json:"halfDuplex,omitempty"`
 }
 
 func (r *router) cascadeVoice(ctx context.Context, scope *Flow, conn model.Connection, args any) (model.Response, *model.AppError) {
@@ -298,7 +306,7 @@ func (r *router) cascadeVoice(ctx context.Context, scope *Flow, conn model.Conne
 			Description: tool.Description,
 			SchemaJson:  string(j),
 			Idempotent:  tool.Idempotent,
-			TimeoutMs:   int32(1000 * 1000 * 7), // todo
+			TimeoutMs:   int32(1000 * 1000 * 5), // todo
 		})
 	}
 
@@ -329,20 +337,19 @@ func (r *router) cascadeVoice(ctx context.Context, scope *Flow, conn model.Conne
 					Language:    argv.Stt.Language,
 					Punctuation: argv.Stt.Punctuation,
 					ExtraJson:   string(extraSttJson),
-					// SampleRate:  8000,
 				},
 				Llm: &ai_bots.PipelineLLMParams{
 					Model:     argv.Llm.Model,
 					ExtraJson: string(extraLmmJson),
 				},
 				Tts: &ai_bots.PipelineTTSParams{
-					Voice:     argv.Tts.Voice,
+					Voice: argv.Tts.Voice,
+					// SampleRate: 0,
 					Speed:     argv.Tts.Speed,
 					ExtraJson: string(extraTssJson),
 				},
-				Tools:      tools,
-				System:     argv.System,
-				HalfDuplex: argv.HalfDuplex,
+				Tools:  tools,
+				System: argv.System,
 			},
 		},
 	},
@@ -406,6 +413,17 @@ func (r *router) gemini(ctx context.Context, scope *Flow, conn model.Connection,
 		MediaResolution: argv.MediaResolution,
 		Model:           argv.Model,
 		StartMessage:    argv.StartMessage,
+
+		TranscriptionLanguages:  argv.TranscriptionLanguages,
+		TranscriptionVocabulary: argv.TranscriptionVocabulary,
+
+		ThinkingLevel:     argv.ThinkingLevel,
+		TextNormalization: argv.TextNormalization,
+		Labels:            argv.Labels,
+	}
+
+	if initial.ExtraJson, err = geminiExtraJson(argv.ExtraJson); err != nil {
+		return model.CallResponseError, err
 	}
 
 	if argv.SessionResumption != nil {
@@ -611,9 +629,6 @@ func (r *router) openai(ctx context.Context, scope *Flow, conn model.Connection,
 }
 
 func (r *router) bot(ctx context.Context, scope *Flow, conn model.Connection, connection, dialogId string, argv BotParams, inputRate int) (model.Response, *model.AppError) {
-	r.fm.Callback().BindDialog(conn.Id(), dialogId)
-	defer r.fm.Callback().UnbindDialog(conn.Id())
-
 	if len(argv.Functions) > 0 || len(argv.Timeout) > 0 {
 		cb := func(ctx context.Context, v any) (any, error) {
 			req, ok := v.(*workflow.BotExecuteRequest)
@@ -692,4 +707,28 @@ func (g *BotParams) getFunctionByName(name string) (*BotFunction, error) {
 		}
 	}
 	return nil, fmt.Errorf("function %s not found", name)
+}
+
+// geminiExtraJson turns the schema's extraJson (an object, or a string that
+// holds one) into the raw JSON ai_bots expects. ai_bots validates the keys.
+func geminiExtraJson(v any) (string, *model.AppError) {
+	switch t := v.(type) {
+	case nil:
+		return "", nil
+	case string:
+		t = strings.TrimSpace(t)
+		if t == "" {
+			return "", nil
+		}
+		if !json.Valid([]byte(t)) {
+			return "", model.NewRequestError("gemini.extra_json", "extraJson is not valid JSON")
+		}
+		return t, nil
+	default:
+		b, err := json.Marshal(t)
+		if err != nil {
+			return "", model.NewRequestError("gemini.extra_json", err.Error())
+		}
+		return string(b), nil
+	}
 }

@@ -7,9 +7,10 @@ import (
 )
 
 const (
-	SysAutoLinkCallToContact = "autolink_call_to_contact"
-	SysAutoLinkMailToContact = "autolink_mail_to_contact"
-	SysRecordAllCalls        = "record_all_calls"
+	SysAutoLinkCallToContact      = "autolink_call_to_contact"
+	SysAutoLinkMailToContact      = "autolink_mail_to_contact"
+	SysRecordAllCalls             = "record_all_calls"
+	SysNotificationDisplayTimeout = "notification_display_timeout"
 )
 
 const SystemSettingsObjectName = "system_settings"

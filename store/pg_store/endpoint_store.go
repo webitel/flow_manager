@@ -70,6 +70,23 @@ from endpoints e
            ( u.extension = (e.endpoint->>'extension')::varchar or
              u.id = (e.endpoint->>'id')::bigint)
 
+	union all
+    -- TODO --
+       select null::int8 as id, s.user_id::varchar as name, false as dnd, s.user_id::varchar as destination,
+              ('{' || concat_ws(',',
+                  E'sip_h_X-Webitel-Direction=internal',
+                  E'sip_h_X-Webitel-Domain-Id=' || s.dc,
+                  E'sip_h_X-Webitel-Contact-Id=' || s.contact_id,
+                  E'wbt_contact_id=' || s.contact_id,
+                  E'effective_callee_id_name=''' || s.user_id || '''',
+                  E'effective_callee_id_number=' || s.user_id
+              ) || '}')::text[] as variables,
+              false as has_push
+       from im_account.sip_subscriber s
+       where (e.endpoint->>'type')::varchar = 'im' and s.dc = :DomainId
+         and regexp_replace(s.user_id, '[^A-Za-z0-9]', '', 'g') = regexp_replace(e.endpoint->>'extension', '[^A-Za-z0-9]', '', 'g')
+         and s.expires_at > now()
+
      union all
 
      select g.id::int8, g.name::varchar, case when g.register and g.enable then reg.state != 3 else g.enable is false end as dnd, (regexp_matches(g.proxy, '^(sip:)?([^;?]+)'))[2] destination,

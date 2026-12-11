@@ -33,6 +33,7 @@ type Store interface {
 	SystemcSettings() SystemcSettings
 	SocketSession() SocketSessionStore
 	Session() SessionStore
+	UserNotification() UserNotificationStore
 }
 
 type SocketSessionStore interface {
@@ -40,6 +41,7 @@ type SocketSessionStore interface {
 }
 
 type SessionStore interface {
+	TouchContext(ctx context.Context, id, appID, conversationID, memberID string) (*int, *model.AppError)
 	Touch(id, appID string) (*int, error)
 	Remove(id, appID string) error
 	Release(id, appID string, consumedUpTo model.IMConsumedUpTo) error
@@ -199,4 +201,9 @@ type WebHookStore interface {
 
 type SystemcSettings interface {
 	Get(ctx context.Context, domainId int64, name string) (json.RawMessage, *model.AppError)
+}
+
+type UserNotificationStore interface {
+	Create(ctx context.Context, n *model.UserNotification) *model.AppError
+	CleanExpired() (int64, *model.AppError)
 }
