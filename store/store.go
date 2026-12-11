@@ -96,7 +96,7 @@ type EmailEventStore interface {
 	DeleteFailedBefore(ctx context.Context, age time.Duration, limit int) (int64, *model.AppError)
 
 	// InitRoute starts the route of a row owner holds, once: pending with the deadline when needed,
-	// not_needed otherwise. EmailRouteUnset means owner lost the row before the route was written.
+	// not_needed otherwise. EmailRouteUnset means owner no longer holds the row.
 	InitRoute(ctx context.Context, owner, eventId string, needed bool, fallbackQueueId *int32, fromAddress string, due time.Duration) (*model.EmailRoute, *model.AppError)
 	// BeginFlowRoute records the Flow intent and leases the row: pending before the deadline, or joining
 	// the same queue, which keeps the first intent; false returns the route that stopped it, nil if gone.

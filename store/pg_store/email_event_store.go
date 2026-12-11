@@ -222,7 +222,8 @@ func (s *SqlEmailEventStore) InitRoute(ctx context.Context, owner, eventId strin
 )
 select * from upd
 union all
-select `+routeColumns+` from flow.email_event where event_id = $1 and not exists (select 1 from upd)`,
+select `+routeColumns+` from flow.email_event where event_id = $1 and state = 'processing' and locked_by = $2
+    and not exists (select 1 from upd)`,
 		eventId, owner, needed, fallbackQueueId, due.Milliseconds(), fromAddress)
 	if err != nil {
 		return nil, emailEventError("SqlEmailEventStore.InitRoute", err)
