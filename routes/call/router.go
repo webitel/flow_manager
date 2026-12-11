@@ -123,6 +123,12 @@ func (r *Router) handle(conn model.Connection) {
 
 		routing, err = r.fm.SearchOutboundFromQueueRouting(call.DomainId(), *queueId)
 
+	} else if mobileSchemaId := call.MobileSchemaId(); mobileSchemaId != nil {
+		// After the transfer branches on purpose: the header stays on the
+		// channel, and a mobile call an operator transfers is routed as a
+		// transfer, not back into its first schema.
+		call.Log().Info(fmt.Sprintf("mobile call from: %s to schema %d", call.From().String(), *mobileSchemaId))
+		routing, err = r.fm.SearchTransferredRouting(call.DomainId(), *mobileSchemaId)
 	} else {
 		from := call.From()
 		if from == nil {

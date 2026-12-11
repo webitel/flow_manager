@@ -147,7 +147,7 @@ func ApplicationsHandlers(r *router) ApplicationHandlers {
 	}
 	apps["sql"] = &Application{
 		AllowNoConnect: true,
-		Handler:        r.doExecute(r.SqlHandler),
+		Handler:        r.doExecute(r.SQLHandler),
 	}
 	apps["broadcastChatMessage"] = &Application{
 		AllowNoConnect: true,
@@ -296,6 +296,10 @@ func ApplicationsHandlers(r *router) ApplicationHandlers {
 	apps["createMeeting"] = &Application{
 		AllowNoConnect: true,
 		Handler:        r.doExecute(r.createMeeting),
+	}
+	apps[model.KBSearchApp] = &Application{
+		AllowNoConnect: true,
+		Handler:        r.doExecute(r.kbSearch),
 	}
 	return apps
 }

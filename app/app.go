@@ -26,6 +26,7 @@ import (
 	"github.com/webitel/flow_manager/cases"
 	"github.com/webitel/flow_manager/gen/contacts"
 	"github.com/webitel/flow_manager/gen/engine"
+	"github.com/webitel/flow_manager/gen/kb"
 	"github.com/webitel/flow_manager/model"
 	"github.com/webitel/flow_manager/mq"
 	"github.com/webitel/flow_manager/mq/rabbit"
@@ -94,6 +95,8 @@ type FlowManager struct {
 	cert        presign.PreSign
 	listWatcher *listWatcher
 
+	userNotificationWatcher *userNotificationWatcher
+
 	cacheStore map[CacheType]cachelayer.CacheStore
 
 	//------------- Contacts GRPC Client -------------//
@@ -103,6 +106,7 @@ type FlowManager struct {
 
 	engineCallCli     *wbt.Client[engine.CallServiceClient]
 	engineFeedbackCli *wbt.Client[engine.FeedbackServiceClient]
+	kbRetrieval       *wbt.Client[kb.RetrievalClient]
 	AiBots            *bots_client.Client
 
 	ProxyManager   *httpproxy.Manager
@@ -164,6 +168,7 @@ func NewFlowManager() (outApp *FlowManager, outErr error) {
 
 	fm.callWatcher = NewCallWatcher(fm)
 	fm.listWatcher = NewListWatcher(fm)
+	fm.userNotificationWatcher = NewUserNotificationWatcher(fm)
 
 	wlog.RedirectStdLog(fm.log)
 	wlog.InitGlobalLogger(fm.log)
@@ -386,6 +391,10 @@ func NewFlowManager() (outApp *FlowManager, outErr error) {
 		return nil, err
 	}
 
+	if fm.kbRetrieval, err = newKBRetrieval(config.DiscoverySettings.Url, t); err != nil {
+		return nil, err
+	}
+
 	return fm, outErr
 }
 
@@ -434,6 +443,10 @@ func (f *FlowManager) Shutdown() {
 
 	if f.listWatcher != nil {
 		f.listWatcher.Stop()
+	}
+
+	if f.userNotificationWatcher != nil {
+		f.userNotificationWatcher.Stop()
 	}
 
 	if f.cc != nil {

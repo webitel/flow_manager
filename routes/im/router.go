@@ -10,6 +10,7 @@ import (
 	"github.com/webitel/flow_manager/app"
 	"github.com/webitel/flow_manager/flow"
 	"github.com/webitel/flow_manager/model"
+	"github.com/webitel/wlog"
 )
 
 type Router struct {
@@ -69,16 +70,47 @@ func (r *Router) Request(ctx context.Context, scope *flow.Flow, req model.Applic
 
 func (r *Router) handle(conn model.Connection) {
 	conv := conn.(Dialog)
-	if err := r.runSchema(conn, conv, conv.SchemaId(), conv.RunContext()); err != nil {
-		conv.Stop(err)
-	} else {
-		conv.Stop(nil)
+	err := r.runSchema(conn, conv, conv.SchemaId(), conv.RunContext())
+
+	conv.Stop(err)
+}
+
+func beginConversation(ctx context.Context, conversationCh chan<- string, errCh chan<- *model.AppError, conv Dialog) {
+	conversation, err := conv.BeginConversation(
+		ctx,
+		conv.ThreadId(),
+		conv.CompleteId(),
+		conv.StartMessageID(),
+		int32(conv.DomainId()),
+	)
+
+	if err != nil {
+		select {
+		case errCh <- err:
+		case <-ctx.Done():
+		}
+
+		return
+	}
+
+	select {
+	case conversationCh <- conversation:
+	case <-ctx.Done():
 	}
 }
 
 func (r *Router) runSchema(conn model.Connection, conv Dialog, shId int, ctx context.Context) *model.AppError {
-	var routing *model.Routing
-	var err *model.AppError
+	var (
+		routing           *model.Routing
+		err               *model.AppError
+		conversationErrCh = make(chan *model.AppError)
+		conversationCh    = make(chan string)
+	)
+
+	timeoutCtx, cancel := context.WithTimeout(ctx, time.Second*5)
+	defer cancel()
+
+	go beginConversation(timeoutCtx, conversationCh, conversationErrCh, conv)
 
 	if shId > 0 {
 		routing, err = r.fm.GetChatRouteFromSchemaId(conv.DomainId(), int32(shId))
@@ -103,7 +135,20 @@ func (r *Router) runSchema(conn model.Connection, conv Dialog, shId int, ctx con
 
 	_, _ = conn.Set(ctx, map[string]any{
 		model.FlowSchemaNameVariable: routing.Schema.Name,
+		model.IMVariableThreadID:     conv.ThreadId(),
 	})
+
+	select {
+	case <-timeoutCtx.Done():
+		conv.Log().Error("waiting for begin conversation result", wlog.Err(timeoutCtx.Err()), wlog.String("thread_id", conv.ThreadId()))
+	case conversation := <-conversationCh:
+		conv.SetConversationID(conversation)
+		conn.Set(ctx, model.Variables{
+			model.IMVariableConversationID: conversation,
+		})
+	case err := <-conversationErrCh:
+		conv.Log().Error("beginning conversation", wlog.Err(err), wlog.String("thread_id", conv.ThreadId()))
+	}
 
 	flow.Route(ctx, i, r)
 
