@@ -1221,7 +1221,7 @@ func convertToProtoButtons(src []model.KeyboardButton) []*p.KeyboardButton {
 	return res
 }
 
-func (c *Connection) Complete(id string) {
+func (c *Connection) Complete(id string, failed bool) {
 	_, err := c.srv.client.th.Api.CompleteBotControl(
 		metadata.NewOutgoingContext(context.Background(), c.hdrs),
 		&t.CompleteBotControlRequest{
@@ -1229,6 +1229,7 @@ func (c *Connection) Complete(id string) {
 			DomainId:       int32(c.domainId),
 			MemberId:       id,
 			ConversationId: c.ConversationID(),
+			Failed:         failed,
 		},
 	)
 

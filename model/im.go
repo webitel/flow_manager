@@ -55,7 +55,7 @@ type IMDialog interface {
 	Stop(err error)
 	// MarkCompleted records that the schema reached its natural end.
 	MarkCompleted()
-	Complete(id string)
+	Complete(id string, failed bool)
 	CompleteId() string
 	RunContext() context.Context
 	ResumeChan() <-chan struct{}
