@@ -10,6 +10,7 @@ import (
 	"github.com/webitel/engine/pkg/discovery"
 	"github.com/webitel/wlog"
 
+	"github.com/webitel/flow_manager/gen/cc"
 	"github.com/webitel/flow_manager/model"
 	"github.com/webitel/flow_manager/store"
 )
@@ -18,11 +19,17 @@ const (
 	pollInterval     = time.Second
 	leaseDuration    = time.Minute
 	flowStartTimeout = 10 * time.Second
+	wakeUpTimeout    = 5 * time.Second
 	recoverInterval  = 5 * time.Second
 	// stopTimeout bounds Stop: claimed events and running Flows get this long
 	// to finish, within the 30 s TimeoutStopSec of systemd.
 	stopTimeout = 20 * time.Second
 )
+
+// AttemptWaker wakes the active Email attempt of a Thread in call_center.
+type AttemptWaker interface {
+	EmailWakeUp(ctx context.Context, in *cc.EmailWakeUpRequest) (*cc.EmailWakeUpResponse, error)
+}
 
 // Server consumes email-service events into the Inbox and starts their Flows
 // through the email router; workers start with StartWorkers.
@@ -31,6 +38,7 @@ type Server struct {
 	runId    string
 	cfg      model.EmailEventsSettings
 	store    store.EmailEventStore
+	waker    AttemptWaker
 	consumer *consumer
 	log      *wlog.Logger
 	launcher model.EmailEventLauncher
@@ -53,7 +61,7 @@ type Server struct {
 var _ model.Server = (*Server)(nil)
 
 // otelLogs sends the logs of the RabbitMQ client to OpenTelemetry, stderr otherwise.
-func NewServer(nodeId string, cfg model.EmailEventsSettings, amqpUrl string, st store.EmailEventStore, log *wlog.Logger, otelLogs bool) (*Server, error) {
+func NewServer(nodeId string, cfg model.EmailEventsSettings, amqpUrl string, st store.EmailEventStore, waker AttemptWaker, log *wlog.Logger, otelLogs bool) (*Server, error) {
 	if err := cfg.Validate(); err != nil {
 		return nil, fmt.Errorf("email events: %w", err)
 	}
@@ -69,6 +77,7 @@ func NewServer(nodeId string, cfg model.EmailEventsSettings, amqpUrl string, st 
 		runId:    runId,
 		cfg:      cfg,
 		store:    st,
+		waker:    waker,
 		consumer: newConsumer(amqpUrl, nodeId, runId, cfg, st, log, otelLogs),
 		log:      log.With(wlog.String("component", "email_events")),
 		ctx:      ctx,
