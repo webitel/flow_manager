@@ -5,6 +5,14 @@ import (
 	"time"
 )
 
+type IMVariableScope string
+
+const (
+	IMVariableScopeDefault      IMVariableScope = ""
+	IMVariableScopeConversation IMVariableScope = "conversation"
+	IMVariableScopeThread       IMVariableScope = "thread"
+)
+
 const (
 	IMEventTypeMessage            string = "message"
 	IMEventTypeCallback           string = "callback"
@@ -76,7 +84,7 @@ type IMDialog interface {
 	SendFile(ctx context.Context, text string, f *File, kind string) (Response, *AppError)
 	SendMenu(ctx context.Context, menu *ChatMenuArgs) (Response, *AppError)
 	ReceiveMessage(ctx context.Context, name string, timeout, messageTimeout int) ([]string, *AppError)
-	Export(ctx context.Context, vars []string) (Response, *AppError)
+	Export(ctx context.Context, vars []string, scope IMVariableScope) (Response, *AppError)
 	UnSet(ctx context.Context, varKeys []string) (Response, *AppError)
 	TreadInfo() ThreadInfo
 	GetQueueKey() *InQueueKey

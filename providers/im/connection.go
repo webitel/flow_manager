@@ -722,7 +722,20 @@ func (c *Connection) convertInternalVariablesToIMCore(exportVariables map[string
 	return coreVarables
 }
 
-func (c *Connection) exportToIMCore(ctx context.Context, exportVariables map[string]any) *model.AppError {
+func variableScopeToIMCore(scope model.IMVariableScope) p.VariableScope {
+	switch scope {
+	case model.IMVariableScopeConversation:
+		return p.VariableScope_VARIABLE_SCOPE_CONVERSATION
+	case model.IMVariableScopeThread:
+		return p.VariableScope_VARIABLE_SCOPE_THREAD
+	case model.IMVariableScopeDefault:
+		return p.VariableScope_VARIABLE_SCOPE_UNSPECIFIED
+	default:
+		return p.VariableScope_VARIABLE_SCOPE_UNSPECIFIED
+	}
+}
+
+func (c *Connection) exportToIMCore(ctx context.Context, exportVariables map[string]any, scope model.IMVariableScope) *model.AppError {
 	variables := c.convertInternalVariablesToIMCore(exportVariables)
 
 	_, err := c.srv.client.threadService.Api.SetVariables(
@@ -730,6 +743,7 @@ func (c *Connection) exportToIMCore(ctx context.Context, exportVariables map[str
 		&p.SetVariablesRequest{
 			ThreadId:  c.threadId,
 			Variables: variables,
+			Scope:     variableScopeToIMCore(scope),
 		},
 	)
 	if err != nil {
@@ -747,7 +761,7 @@ func (c *Connection) exportToIMCore(ctx context.Context, exportVariables map[str
 	return nil
 }
 
-func (c *Connection) Export(ctx context.Context, vars []string) (model.Response, *model.AppError) {
+func (c *Connection) Export(ctx context.Context, vars []string, scope model.IMVariableScope) (model.Response, *model.AppError) {
 	exp := make(map[string]any, len(vars))
 	for _, v := range vars {
 		tmp, _ := c.Get(v)
@@ -765,7 +779,7 @@ func (c *Connection) Export(ctx context.Context, vars []string) (model.Response,
 		}
 	}
 
-	if err := c.exportToIMCore(ctx, exp); err != nil {
+	if err := c.exportToIMCore(ctx, exp, scope); err != nil {
 		return model.CallResponseError, err
 	}
 
