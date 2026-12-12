@@ -69,6 +69,36 @@ func (r *Router) Handle(emailConnection model.Connection) *model.AppError {
 	return nil
 }
 
+// LaunchEmailEvent starts the Flow of an email-service event for the Inbox
+// worker; ctx bounds the schema load. The IMAP path keeps Handle.
+func (r *Router) LaunchEmailEvent(ctx context.Context, conn model.EmailConnection) *model.AppError {
+	s, err := r.fm.GetSchemaByIdContext(ctx, conn.DomainId(), conn.SchemaId())
+	if err != nil {
+		return err
+	}
+
+	f := flow.New(r, flow.Config{
+		SchemaId: s.Id,
+		Name:     s.Name,
+		Handler:  r,
+		Schema:   s.Schema,
+		// Not wrapped in emailParser: joinQueue needs the event ids of the connection itself.
+		Conn: conn,
+	})
+
+	// A launch cancelled meanwhile must not start the Flow.
+	if ctxErr := ctx.Err(); ctxErr != nil {
+		return model.NewAppError("Email.LaunchEmailEvent", "email.launch.cancelled", nil, ctxErr.Error(), http.StatusGatewayTimeout)
+	}
+
+	go func() {
+		defer conn.Close()
+		flow.Route(conn.Context(), f, r)
+	}()
+
+	return nil
+}
+
 func (r *Router) handle(emailConnection model.Connection) {
 	conn := &emailParser{
 		timezoneName:    "",
