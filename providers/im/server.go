@@ -1,10 +1,13 @@
 package im
 
 import (
+	"context"
 	"crypto/tls"
 	"fmt"
+	"net/http"
 	"strconv"
 	"sync"
+	"time"
 
 	"google.golang.org/grpc/metadata"
 
@@ -15,11 +18,25 @@ import (
 	"github.com/webitel/flow_manager/model"
 )
 
+const (
+	// consumedRecordTTL bounds how long a finished dialog's consumption record is kept. It
+	// only has to outlive the delivery lag between nodes (milliseconds to seconds); a short
+	// TTL keeps flow.session small for the prefix scans of RemoveByThread.
+	consumedRecordTTL = 10 * time.Minute
+	// consumedPruneInterval is how often each node drops expired consumption records.
+	consumedPruneInterval = 5 * time.Minute
+)
+
 type SessionStore interface {
-	Touch(id, appId string) (*int, error)
-	Remove(id, appId string) error
+	TouchContext(ctx context.Context, id, appID, conversationID, memberID string) (*int, *model.AppError)
+	Touch(id, appID string) (*int, error)
+	Remove(id, appID string) error
+	Release(id, appID string, consumedUpTo model.IMConsumedUpTo) error
+	Consumed(id, kind string, at int64) (bool, error)
+	PruneConsumed(olderThan time.Duration) error
 	RemoveByThread(threadID string) error
-	RemoveAll(appId string) error
+	RemoveAll(appID string) ([]*model.ReportFlowLost, *model.AppError)
+	UpdateConversationID(ctx context.Context, id, conversationID, appID string) *model.AppError
 }
 
 type server struct {
@@ -66,30 +83,78 @@ func NewServer(id, consulAddr string, receiver <-chan any, log *wlog.Logger, t *
 func (s *server) Name() string { return "IM" }
 
 func (s *server) Start() *model.AppError {
+	var appErr *model.AppError
 	s.startOnce.Do(func() {
-		err := s.client.Start()
-		if err != nil {
-			panic(err)
+		if err := s.client.Start(); err != nil {
+			appErr = model.NewAppError(
+				"IM",
+				"im.server.start.client",
+				nil,
+				err.Error(),
+				http.StatusFailedDependency,
+			)
+
+			return
 		}
 
-		err = s.sessionStore.RemoveAll(s.id)
-		if err != nil {
-			panic(err)
+		ctx, cancel := context.WithTimeout(context.Background(), time.Second*7)
+		defer cancel()
+
+		if err := s.cleanupSessions(ctx); err != nil {
+			s.log.Warn("cleaning sessions from previous start", wlog.Err(err))
 		}
 
+		go s.pruneConsumedRecords()
 		go s.listen()
 	})
+
+	return appErr
+}
+
+func (s *server) cleanupSessions(ctx context.Context) *model.AppError {
+	sessions, err := s.sessionStore.RemoveAll(s.id)
+	if err != nil {
+		return err
+	}
+
+	if err := s.client.BatchReportFlowLost(ctx, sessions); err != nil {
+		return err
+	}
+
 	return nil
+}
+
+// pruneConsumedRecords drops expired consumption records on start and then periodically, until
+// the server stops. Every node runs it; the delete is idempotent.
+func (s *server) pruneConsumedRecords() {
+	ticker := time.NewTicker(consumedPruneInterval)
+	defer ticker.Stop()
+
+	for {
+		if err := s.sessionStore.PruneConsumed(consumedRecordTTL); err != nil {
+			s.log.Warn("failed to prune session consumption records", wlog.Err(err))
+		}
+
+		select {
+		case <-s.didFinishListen:
+			return
+		case <-ticker.C:
+		}
+	}
 }
 
 func (s *server) Stop() {
 	close(s.didFinishListen)
+
+	ctx, cancel := context.WithTimeout(context.Background(), time.Second*7)
+	defer cancel()
+
+	if err := s.cleanupSessions(ctx); err != nil {
+		s.log.Warn("cleaning up sessions on stop", wlog.Err(err))
+	}
+
 	s.client.Stop()
 
-	err := s.sessionStore.RemoveAll(s.id)
-	if err != nil {
-		s.log.Error("failed to remove session store", wlog.Err(err))
-	}
 	<-s.stopped
 }
 
@@ -254,6 +319,12 @@ func (s *server) handleBotControlGranted(m model.IMBotControlGrantedEvent) error
 			return nil
 		}
 
+		if releasedSessionID != "" {
+			s.adoptPush(compositeSessionID, releasedSessionID, m.ReleasedSub)
+
+			return nil
+		}
+
 		// Живий, але НЕ suspended для цього Sub — повторний grant уже активного
 		// бота (напр. дубль події). Нічого не робимо, щоб не рестартувати схему.
 		s.log.Debug("grant for already-active connection, ignoring",
@@ -336,9 +407,35 @@ func (s *server) handleBotControlGranted(m model.IMBotControlGrantedEvent) error
 
 	msg := s.synthesizeGrantMessage(m, from, to)
 
-	// nested=true, якщо це push над іншою схемою (є released_sub); owner
-	// (released_sub=0) стартує як не-nested і не шле Complete на завершенні.
+	// nested=true, якщо це push над іншою схемою (є released_sub).
 	return s.startDialog(compositeSessionID, to, msg, releasedSessionID != "")
+}
+
+// adoptPush applies a push grant to a schema that an inbound message already started
+// before the grant arrived: the source bot is suspended and linked as the parent,
+// exactly as if the grant had started the schema.
+func (s *server) adoptPush(sessionID, releasedSessionID string, releasedSub int) {
+	released, ok := s.connectionStore.Get(releasedSessionID)
+	if !ok {
+		s.log.Debug("push grant for already-active connection, source bot not running",
+			wlog.String("session_id", sessionID),
+			wlog.String("released_session_id", releasedSessionID),
+		)
+
+		return
+	}
+
+	s.log.Debug("push grant for already-active connection, suspending source bot",
+		wlog.String("session_id", sessionID),
+		wlog.String("released_session_id", releasedSessionID),
+		wlog.Int("released_sub", releasedSub),
+	)
+
+	if !released.IsSuspended() && !released.IsTerminating() {
+		released.Suspend()
+	}
+
+	s.pushParent.Store(sessionID, releasedSessionID)
 }
 
 func (s *server) suspendForAgent(released model.BotControlReleased) {
@@ -464,14 +561,27 @@ func (s *server) synthesizeGrantMessage(m model.IMBotControlGrantedEvent, from, 
 	}
 }
 
-func (s *server) stopConnection(c *Connection) {
+// stopConnection drops the dialog and its session claim. A non-zero consumedUpTo (a natural
+// end) also leaves the session's consumption record, see SessionStore.Release.
+func (s *server) stopConnection(c *Connection, consumedUpTo model.IMConsumedUpTo) {
 	c.srv.connectionStore.Delete(c)
 	// Прибираємо будь-який висячий parent-запис для цієї конекшн (на випадок
 	// термінального Break без природного pop).
 	s.pushParent.Delete(c.id)
-	err := s.sessionStore.Remove(c.id, s.id)
-	if err != nil {
-		s.log.Warn("failed to remove session store connection")
+
+	if !consumedUpTo.IsZero() {
+		err := s.sessionStore.Release(c.id, s.id, consumedUpTo)
+		if err == nil {
+			return
+		}
+
+		// Without the record a lagging node may rerun the schema; a claim left behind would
+		// pin the thread to this node until the next leave or restart.
+		s.log.Warn("failed to release session, dropping the claim only", wlog.String("id", c.id), wlog.Err(err))
+	}
+
+	if err := s.sessionStore.Remove(c.id, s.id); err != nil {
+		s.log.Warn("failed to remove session store connection", wlog.String("id", c.id), wlog.Err(err))
 	}
 }
 
@@ -529,7 +639,7 @@ func (s *server) nodeMessage(msg model.IMEventWrapper) error {
 	// bot that is already running still needs to observe them (e.g. to react to a close and
 	// finish/leave). So we only guard the startDialog path below, never OnMessage.
 	m := msg.GetPayload().Message()
-	isSystem := m.System != nil || m.Type == model.IMMessageTypeSystem
+	isSystem := isSystemMessage(m)
 
 	for _, endpoint := range msg.GetPayload().Receivers() {
 		if endpoint.Issuer != IMUserTypeBot {
@@ -572,6 +682,51 @@ func (s *server) nodeMessage(msg model.IMEventWrapper) error {
 	return nil
 }
 
+// consumedByFinishedDialog reports whether msg was already received by a dialog of this
+// session that has finished since, and if so gives back the claim just taken for it. Every
+// node receives every IM event, so a node lagging behind the one that ran the dialog can
+// win the freed claim with an event that dialog already received; starting from it would
+// rerun the schema without any new customer input. The check runs only after a won claim:
+// the finished dialog wrote its record in the statement that freed the claim.
+func (s *server) consumedByFinishedDialog(compositeSessionID string, msg model.IMEventWrapper) bool {
+	kind, at := eventMark(msg)
+	if at == 0 {
+		return false
+	}
+
+	consumed, err := s.sessionStore.Consumed(compositeSessionID, kind, at)
+	if err != nil {
+		// Fail open: losing a real customer message is worse than an occasional rerun.
+		s.log.Warn("checking session consumption record failed, starting the dialog",
+			wlog.String("id", compositeSessionID),
+			wlog.Err(err),
+		)
+
+		return false
+	}
+
+	if !consumed {
+		return false
+	}
+
+	s.log.Debug("skipping dialog start: event already received by a finished dialog",
+		wlog.String("id", compositeSessionID),
+		wlog.String("thread_id", msg.GetPayload().GetThreadID()),
+		wlog.String("message_id", msg.GetPayload().MessageID()),
+		wlog.String("event_kind", kind),
+		wlog.Int64("event_time", at),
+	)
+
+	if err = s.sessionStore.Remove(compositeSessionID, s.id); err != nil {
+		s.log.Warn("failed to give back the session claim",
+			wlog.String("id", compositeSessionID),
+			wlog.Err(err),
+		)
+	}
+
+	return true
+}
+
 // startDialog claims the session for this node and, if the claim succeeds and no
 // dialog is already running for the composite id, builds a new connection and hands
 // it to the schema runner via s.consume. It is shared by the inbound-message path
@@ -583,23 +738,36 @@ func (s *server) startDialog(compositeSessionID string, to model.ImEndpoint, msg
 		return nil
 	}
 
-	seq, err := s.sessionStore.Touch(compositeSessionID, s.id)
+	log := s.log.With(
+		wlog.String("id", compositeSessionID),
+		wlog.String("thread_id", msg.GetPayload().GetThreadID()),
+		wlog.String("message_id", msg.GetPayload().MessageID()),
+	)
+
+	seq, err := s.sessionStore.TouchContext(
+		context.Background(),
+		compositeSessionID,
+		s.id,
+		msg.GetPayload().GetConversationID(),
+		to.MemberID,
+	)
+
 	if err != nil {
 		return err
 	}
 
 	if seq == nil {
-		s.log.Warn("session owned by another node, skipping dialog start",
-			wlog.String("id", compositeSessionID),
-			wlog.String("thread_id", msg.GetPayload().GetThreadID()),
-			wlog.String("message_id", msg.GetPayload().MessageID()),
-		)
+		log.Warn("session owned by another node, skipping dialog start")
 
 		return nil
 	}
 
+	if s.consumedByFinishedDialog(compositeSessionID, msg) {
+		return nil
+	}
+
 	if *seq > 1 {
-		s.log.Warn("received message with sequance thread ID", wlog.Int("sequance", *seq))
+		log.Warn("received message with sequance thread id", wlog.Int("sequance", *seq))
 	}
 
 	dialog := newConnection(s, compositeSessionID, to, msg, nested)
@@ -610,6 +778,7 @@ func (s *server) startDialog(compositeSessionID string, to model.ImEndpoint, msg
 		wlog.String("session_id", compositeSessionID),
 		wlog.String("bot_sub", to.Sub),
 	)
+
 	s.consume <- dialog
 
 	return nil

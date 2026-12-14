@@ -75,9 +75,19 @@ type Connection struct {
 	completeId      string
 	queueReturn     chan struct{}
 	// nested — схема стартувала як push над іншою (grant з released_sub != 0).
-	// Лише для таких на природному завершенні шлемо CompleteBotControl (pop).
-	// Owner/стартова схема не комплітиться (підтверджено thread-service).
 	nested bool
+	// endMu guards ended and observed. Stop ends the dialog and snapshots observed in one
+	// step, so every event either reaches the dialog and is counted, or does neither.
+	endMu sync.Mutex
+	ended bool
+	// observed is how far this dialog read its thread, counting every non-system event it
+	// received whether or not the schema acted on it. On a natural end it becomes the
+	// session's consumption record, see server.stopConnection.
+	observed model.IMConsumedUpTo
+	// completed marks a natural end of the schema (not an error, leave or stop).
+	completed atomic.Bool
+
+	conversationID string
 }
 
 const (
@@ -142,7 +152,95 @@ func newConnection(s *server, id string, to model.ImEndpoint, msg model.IMEventW
 		conn.variables[WebitelViaVariableKey] = msg.Via()
 	}
 
+	conn.observe(msg)
+
 	return conn
+}
+
+func (c *Connection) Ended() bool {
+	c.endMu.Lock()
+	defer c.endMu.Unlock()
+
+	return c.ended
+}
+
+// eventMark returns the kind of msg and its time (Unix ms, from the delivery payload), or
+// ("", 0) when msg does not count towards the consumption record: a system notice (it never
+// starts a dialog, and its time is not ordered against participant input) or an event that
+// carries no time (a start synthesized from a bot control grant).
+func eventMark(msg model.IMEventWrapper) (string, int64) {
+	if callback, ok := msg.GetPayload().(model.InteractiveCallback); ok {
+		if callback.ReactedAt.IsZero() {
+			return "", 0
+		}
+
+		return model.IMEventTypeCallback, callback.ReactedAt.UnixMilli()
+	}
+
+	m := msg.GetPayload().Message()
+	if isSystemMessage(m) || m.CreatedAt == 0 {
+		return "", 0
+	}
+
+	return model.IMEventTypeMessage, m.CreatedAt
+}
+
+// isSystemMessage reports an administrative notice (member added/removed, transfer, close),
+// as opposed to input from a thread participant.
+func isSystemMessage(m model.Message) bool {
+	return m.System != nil || m.Type == model.IMMessageTypeSystem
+}
+
+func (c *Connection) ConversationID() string {
+	c.RLock()
+	defer c.RUnlock()
+
+	return c.conversationID
+}
+
+func (c *Connection) SetConversationID(id string) {
+	c.Lock()
+	defer c.Unlock()
+
+	c.conversationID = id
+}
+
+func (c *Connection) StartMessageID() string {
+	c.RLock()
+	defer c.RUnlock()
+
+	return c.msg.ID
+}
+
+// observe counts msg towards observed. The caller holds endMu, or owns c exclusively.
+func (c *Connection) observe(msg model.IMEventWrapper) {
+	switch kind, at := eventMark(msg); kind {
+	case model.IMEventTypeMessage:
+		c.observed.Messages = max(c.observed.Messages, at)
+	case model.IMEventTypeCallback:
+		c.observed.Callbacks = max(c.observed.Callbacks, at)
+	}
+}
+
+// accept counts msg and reports whether the dialog may still take it: false once Stop has
+// ended the dialog, when the event must neither be fed to it nor counted.
+func (c *Connection) accept(msg model.IMEventWrapper) bool {
+	c.endMu.Lock()
+	defer c.endMu.Unlock()
+
+	if c.ended {
+		return false
+	}
+
+	c.observe(msg)
+
+	return true
+}
+
+// MarkCompleted records that the schema reached its natural end, so stopping the dialog
+// keeps a consumption record instead of only dropping the session claim.
+func (c *Connection) MarkCompleted() {
+	c.completed.Store(true)
 }
 
 func (c *Connection) IMOugoingContext(ctx context.Context) context.Context {
@@ -299,6 +397,14 @@ func (c *Connection) OnMessage(msg model.IMEventWrapper) {
 		wlog.Int64("domain_id", msg.GetDomainID()),
 	)
 
+	// Counted before the filters below: an event that reached a live dialog must never start
+	// a new one later, even if this schema ignored it (see server.consumedByFinishedDialog).
+	if !c.accept(msg) {
+		log.Debug("dialog already stopped, event not fed")
+
+		return
+	}
+
 	if msg.GetPayload().Sender().Sub == c.to.Sub {
 		log.Debug("message from sub changed")
 		return
@@ -320,8 +426,7 @@ func (c *Connection) OnMessage(msg model.IMEventWrapper) {
 }
 
 func (c *Connection) fromOperator(msg model.IMEventWrapper) bool {
-	m := msg.GetPayload().Message()
-	if m.System != nil || m.Type == model.IMMessageTypeSystem {
+	if isSystemMessage(msg.GetPayload().Message()) {
 		return false
 	}
 
@@ -624,7 +729,20 @@ func (c *Connection) convertInternalVariablesToIMCore(exportVariables map[string
 	return coreVarables
 }
 
-func (c *Connection) exportToIMCore(ctx context.Context, exportVariables map[string]any) *model.AppError {
+func variableScopeToIMCore(scope model.IMVariableScope) p.VariableScope {
+	switch scope {
+	case model.IMVariableScopeConversation:
+		return p.VariableScope_VARIABLE_SCOPE_CONVERSATION
+	case model.IMVariableScopeThread:
+		return p.VariableScope_VARIABLE_SCOPE_THREAD
+	case model.IMVariableScopeDefault:
+		return p.VariableScope_VARIABLE_SCOPE_UNSPECIFIED
+	default:
+		return p.VariableScope_VARIABLE_SCOPE_UNSPECIFIED
+	}
+}
+
+func (c *Connection) exportToIMCore(ctx context.Context, exportVariables map[string]any, scope model.IMVariableScope) *model.AppError {
 	variables := c.convertInternalVariablesToIMCore(exportVariables)
 
 	_, err := c.srv.client.threadService.Api.SetVariables(
@@ -632,6 +750,7 @@ func (c *Connection) exportToIMCore(ctx context.Context, exportVariables map[str
 		&p.SetVariablesRequest{
 			ThreadId:  c.threadId,
 			Variables: variables,
+			Scope:     variableScopeToIMCore(scope),
 		},
 	)
 	if err != nil {
@@ -649,7 +768,7 @@ func (c *Connection) exportToIMCore(ctx context.Context, exportVariables map[str
 	return nil
 }
 
-func (c *Connection) Export(ctx context.Context, vars []string) (model.Response, *model.AppError) {
+func (c *Connection) Export(ctx context.Context, vars []string, scope model.IMVariableScope) (model.Response, *model.AppError) {
 	exp := make(map[string]any, len(vars))
 	for _, v := range vars {
 		tmp, _ := c.Get(v)
@@ -667,7 +786,7 @@ func (c *Connection) Export(ctx context.Context, vars []string) (model.Response,
 		}
 	}
 
-	if err := c.exportToIMCore(ctx, exp); err != nil {
+	if err := c.exportToIMCore(ctx, exp, scope); err != nil {
 		return model.CallResponseError, err
 	}
 
@@ -715,6 +834,27 @@ func (c *Connection) DumpExportVariables() map[string]string {
 	return out
 }
 
+func (c *Connection) BeginConversation(ctx context.Context, threadID, memberID, startMessageID string, domainID int32) (string, *model.AppError) {
+	response, err := c.srv.client.conversationService.Api.BeginConversation(ctx, &t.BeginConversationRequest{
+		ThreadId:       threadID,
+		MemberId:       memberID,
+		DomainId:       domainID,
+		StartMessageId: startMessageID,
+	})
+
+	if err != nil {
+		return "", model.NewAppError(
+			"IM",
+			"im.connection.begin_conversation.api",
+			nil,
+			err.Error(),
+			http.StatusInternalServerError,
+		)
+	}
+
+	return response.ConversationId, nil
+}
+
 func (c *Connection) ReceiveMessage(ctx context.Context, name string, timeout, messageTimeout int) ([]string, *model.AppError) {
 	msgs, err := c.receive(ctx, timeout)
 	if err != nil {
@@ -747,6 +887,58 @@ func storeMessage(msgs []model.IMEventWrapper) model.IMEventWrapper {
 		}
 	}
 	return msgs[0]
+}
+
+func (c *Connection) ReportFlowLostBatch(ctx context.Context, batch []*model.ReportFlowLost) *model.AppError {
+	if len(batch) == 0 {
+		return nil
+	}
+
+	r := make([]*t.ReportFlowLostRequest, len(batch))
+
+	for i, b := range batch {
+		r[i] = &t.ReportFlowLostRequest{
+			ThreadId:       b.ThreadID,
+			MemberId:       b.MemberID,
+			ConversationId: b.ConversationID,
+		}
+	}
+
+	if _, err := c.srv.client.conversationService.Api.BatchReportFlowLost(ctx, &t.BatchReportFlowLostRequest{
+		Requests: r,
+	}); err != nil {
+		return model.NewAppError(
+			"IM",
+			"im.connection.report_flow_lost_batch.api",
+			nil,
+			err.Error(),
+			http.StatusInternalServerError,
+		)
+	}
+
+	return nil
+}
+
+func (c *Connection) ReportFlowLost(ctx context.Context) *model.AppError {
+	if _, err := c.srv.client.conversationService.Api.ReportFlowLost(ctx, &t.ReportFlowLostRequest{
+		ThreadId:       c.ThreadId(),
+		MemberId:       c.CompleteId(),
+		ConversationId: c.ConversationID(),
+	}); err != nil {
+		return model.NewAppError(
+			"IM",
+			"im.connection.report_flow_lost.api",
+			nil,
+			err.Error(),
+			http.StatusInternalServerError,
+		)
+	}
+
+	return nil
+}
+
+func (c *Connection) UpdateConversationID(ctx context.Context) *model.AppError {
+	return c.srv.sessionStore.UpdateConversationID(ctx, c.Id(), c.ConversationID(), c.srv.id)
 }
 
 func (connection *Connection) SendInteractive(ctx context.Context, interactive model.SendInteractiveRequest) (model.Response, *model.AppError) {
@@ -904,20 +1096,25 @@ func convertToProtoButtons(src []model.KeyboardButton) []*p.KeyboardButton {
 	return res
 }
 
-func (c *Connection) Complete(id string) {
-	_, e := c.srv.client.th.Api.CompleteBotControl(metadata.NewOutgoingContext(context.Background(), c.hdrs), &t.CompleteBotControlRequest{
-		ThreadId: c.threadId,
-		DomainId: int32(c.domainId),
-		MemberId: id,
-	})
+func (c *Connection) Complete(id string, failed bool) {
+	_, err := c.srv.client.th.Api.CompleteBotControl(
+		metadata.NewOutgoingContext(context.Background(), c.hdrs),
+		&t.CompleteBotControlRequest{
+			ThreadId:       c.threadId,
+			DomainId:       int32(c.domainId),
+			MemberId:       id,
+			ConversationId: c.ConversationID(),
+			Failed:         failed,
+		},
+	)
 
-	if e != nil {
-		c.log.Error(e.Error())
+	if err != nil {
+		c.log.Error(err.Error())
 	}
 }
 
 // IsNested повідомляє, чи ця схема була пушнута над іншою (grant з
-// released_sub != 0). Лише для таких шлемо Complete на природному завершенні.
+// released_sub != 0).
 func (c *Connection) IsNested() bool { return c.nested }
 
 // ResumeParent локально повертає контроль на призупинену джерельну схему, якщо
@@ -1037,6 +1234,20 @@ func (c *Connection) Break() {
 }
 
 func (c *Connection) Stop(err error) {
+	// A schema that reached its natural end leaves a record even if a Break lands afterwards
+	// (a pop grant tearing down the finished child, a client leave): the record only holds
+	// back events this dialog already received. After a leave it outlives the thread's
+	// RemoveByThread until PruneConsumed drops it.
+	c.endMu.Lock()
+	c.ended = true
+
+	var consumedUpTo model.IMConsumedUpTo
+	if err == nil && c.completed.Load() {
+		consumedUpTo = c.observed
+	}
+
+	c.endMu.Unlock()
+
 	atomic.StoreInt32(&c.state, connStateTerminating)
 
 	c.Lock()
@@ -1051,7 +1262,7 @@ func (c *Connection) Stop(err error) {
 		lc()
 	}
 
-	c.srv.stopConnection(c)
+	c.srv.stopConnection(c, consumedUpTo)
 }
 
 func (c *Connection) receive(ctx context.Context, timeout int) ([]model.IMEventWrapper, *model.AppError) {

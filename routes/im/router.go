@@ -10,6 +10,7 @@ import (
 	"github.com/webitel/flow_manager/app"
 	"github.com/webitel/flow_manager/flow"
 	"github.com/webitel/flow_manager/model"
+	"github.com/webitel/wlog"
 )
 
 type Router struct {
@@ -69,16 +70,58 @@ func (r *Router) Request(ctx context.Context, scope *flow.Flow, req model.Applic
 
 func (r *Router) handle(conn model.Connection) {
 	conv := conn.(Dialog)
-	if err := r.runSchema(conn, conv, conv.SchemaId(), conv.RunContext()); err != nil {
-		conv.Stop(err)
-	} else {
-		conv.Stop(nil)
+	err := r.runSchema(conn, conv, conv.SchemaId(), conv.RunContext())
+
+	conv.Stop(err)
+}
+
+func beginConversation(ctx context.Context, conversationCh chan<- string, errCh chan<- *model.AppError, conv Dialog) {
+	conversation, err := conv.BeginConversation(
+		ctx,
+		conv.ThreadId(),
+		conv.CompleteId(),
+		conv.StartMessageID(),
+		int32(conv.DomainId()),
+	)
+
+	if err != nil {
+		select {
+		case errCh <- err:
+		case <-ctx.Done():
+		}
+
+		return
+	}
+
+	select {
+	case conversationCh <- conversation:
+	case <-ctx.Done():
 	}
 }
 
+func updateConversationID(ctx context.Context, conv Dialog) {
+	go func(ctx context.Context, conv Dialog) {
+		ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), time.Second*5)
+		defer cancel()
+
+		if err := conv.UpdateConversationID(ctx); err != nil {
+			conv.Log().Error("updating conversation id in db after im-thread sync", wlog.Err(err))
+		}
+	}(ctx, conv)
+}
+
 func (r *Router) runSchema(conn model.Connection, conv Dialog, shId int, ctx context.Context) *model.AppError {
-	var routing *model.Routing
-	var err *model.AppError
+	var (
+		routing           *model.Routing
+		err               *model.AppError
+		conversationErrCh = make(chan *model.AppError)
+		conversationCh    = make(chan string)
+	)
+
+	timeoutCtx, cancel := context.WithTimeout(ctx, time.Second*5)
+	defer cancel()
+
+	go beginConversation(timeoutCtx, conversationCh, conversationErrCh, conv)
 
 	if shId > 0 {
 		routing, err = r.fm.GetChatRouteFromSchemaId(conv.DomainId(), int32(shId))
@@ -89,6 +132,10 @@ func (r *Router) runSchema(conn model.Connection, conv Dialog, shId int, ctx con
 	}
 
 	if err != nil {
+		if id := conv.CompleteId(); id != "" {
+			conv.Complete(id, true)
+		}
+
 		return err
 	}
 
@@ -103,7 +150,22 @@ func (r *Router) runSchema(conn model.Connection, conv Dialog, shId int, ctx con
 
 	_, _ = conn.Set(ctx, map[string]any{
 		model.FlowSchemaNameVariable: routing.Schema.Name,
+		model.IMVariableThreadID:     conv.ThreadId(),
 	})
+
+	select {
+	case <-timeoutCtx.Done():
+		conv.Log().Error("waiting for begin conversation result", wlog.Err(timeoutCtx.Err()), wlog.String("thread_id", conv.ThreadId()))
+	case conversation := <-conversationCh:
+		conv.SetConversationID(conversation)
+		conn.Set(ctx, model.Variables{
+			model.IMVariableConversationID: conversation,
+		})
+
+		updateConversationID(ctx, conv)
+	case err := <-conversationErrCh:
+		conv.Log().Error("beginning conversation", wlog.Err(err), wlog.String("thread_id", conv.ThreadId()))
+	}
 
 	flow.Route(ctx, i, r)
 
@@ -129,26 +191,9 @@ func (r *Router) runSchema(conn model.Connection, conv Dialog, shId int, ctx con
 		}
 	}
 
-	// Guard проти гонки: Break/Stop (client_leave) міг виставити terminating саме
-	// коли перевірялася умова циклу (IsSuspended()==false, але не природний кінець).
-	// Без цього ми б помилково виконали Complete/ResumeParent на leave і воскресили
-	// джерельну схему.
-	if conv.IsTerminating() {
+	if !finishNaturally(conv) {
 		return nil
 	}
-
-	// Природний кінець схеми → pop зі стека контролю. Complete шлемо лише для
-	// пушнутих (вкладених) схем; owner/стартова не комплітиться на боці
-	// thread-service, тож зайвий виклик пропускаємо.
-	if conv.IsNested() {
-		if id := conv.CompleteId(); id != "" {
-			conv.Complete(id)
-		}
-	}
-
-	// Локально повертаємо контроль на призупинену джерельну схему (якщо ця була
-	// пушнута над нею). Ідемпотентно з майбутнім grant від thread-service.
-	conv.ResumeParent()
 
 	if d, err := i.TriggerScope(flow.TriggerDisconnected); err == nil {
 		ctxDisc, cancel := context.WithDeadline(context.Background(), time.Now().Add(10*time.Second))
@@ -158,6 +203,32 @@ func (r *Router) runSchema(conn model.Connection, conv Dialog, shId int, ctx con
 	}
 
 	return nil
+}
+
+// finishNaturally handles the natural end of a schema run. It returns false, doing nothing,
+// when the dialog was terminated meanwhile.
+func finishNaturally(conv Dialog) bool {
+	// Guard проти гонки: Break/Stop (client_leave) міг виставити terminating саме
+	// коли перевірялася умова циклу (IsSuspended()==false, але не природний кінець).
+	// Без цього ми б помилково виконали Complete/ResumeParent на leave і воскресили
+	// джерельну схему.
+	if conv.IsTerminating() {
+		return false
+	}
+
+	conv.MarkCompleted()
+
+	// Природний кінець схеми → pop зі стека контролю. Для owner-бота
+	// thread-service робить CompleteBotControl no-op.
+	if id := conv.CompleteId(); id != "" {
+		conv.Complete(id, false)
+	}
+
+	// Локально повертаємо контроль на призупинену джерельну схему (якщо ця була
+	// пушнута над нею). Ідемпотентно з майбутнім grant від thread-service.
+	conv.ResumeParent()
+
+	return true
 }
 
 func (r *Router) Decode(scope *flow.Flow, in, out any) *model.AppError {
