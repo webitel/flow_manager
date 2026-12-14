@@ -19,23 +19,24 @@ import (
 const _ = grpc.SupportPackageIsVersion7
 
 const (
-	ThreadManagement_Search_FullMethodName             = "/webitel.im.service.thread.v1.ThreadManagement/Search"
-	ThreadManagement_SearchLeft_FullMethodName         = "/webitel.im.service.thread.v1.ThreadManagement/SearchLeft"
-	ThreadManagement_GetUnreadSummary_FullMethodName   = "/webitel.im.service.thread.v1.ThreadManagement/GetUnreadSummary"
-	ThreadManagement_GetCounters_FullMethodName        = "/webitel.im.service.thread.v1.ThreadManagement/GetCounters"
-	ThreadManagement_Get_FullMethodName                = "/webitel.im.service.thread.v1.ThreadManagement/Get"
-	ThreadManagement_Create_FullMethodName             = "/webitel.im.service.thread.v1.ThreadManagement/Create"
-	ThreadManagement_AddMember_FullMethodName          = "/webitel.im.service.thread.v1.ThreadManagement/AddMember"
-	ThreadManagement_Transfer_FullMethodName           = "/webitel.im.service.thread.v1.ThreadManagement/Transfer"
-	ThreadManagement_RemoveMember_FullMethodName       = "/webitel.im.service.thread.v1.ThreadManagement/RemoveMember"
-	ThreadManagement_CompleteBotControl_FullMethodName = "/webitel.im.service.thread.v1.ThreadManagement/CompleteBotControl"
-	ThreadManagement_HandBackToBot_FullMethodName      = "/webitel.im.service.thread.v1.ThreadManagement/HandBackToBot"
-	ThreadManagement_TakeOverFromBot_FullMethodName    = "/webitel.im.service.thread.v1.ThreadManagement/TakeOverFromBot"
-	ThreadManagement_SetCrmContact_FullMethodName      = "/webitel.im.service.thread.v1.ThreadManagement/SetCrmContact"
-	ThreadManagement_SetVariables_FullMethodName       = "/webitel.im.service.thread.v1.ThreadManagement/SetVariables"
-	ThreadManagement_SearchVariables_FullMethodName    = "/webitel.im.service.thread.v1.ThreadManagement/SearchVariables"
-	ThreadManagement_LocateVariables_FullMethodName    = "/webitel.im.service.thread.v1.ThreadManagement/LocateVariables"
-	ThreadManagement_FlushVariables_FullMethodName     = "/webitel.im.service.thread.v1.ThreadManagement/FlushVariables"
+	ThreadManagement_Search_FullMethodName              = "/webitel.im.service.thread.v1.ThreadManagement/Search"
+	ThreadManagement_SearchLeft_FullMethodName          = "/webitel.im.service.thread.v1.ThreadManagement/SearchLeft"
+	ThreadManagement_GetUnreadSummary_FullMethodName    = "/webitel.im.service.thread.v1.ThreadManagement/GetUnreadSummary"
+	ThreadManagement_GetCounters_FullMethodName         = "/webitel.im.service.thread.v1.ThreadManagement/GetCounters"
+	ThreadManagement_Get_FullMethodName                 = "/webitel.im.service.thread.v1.ThreadManagement/Get"
+	ThreadManagement_Create_FullMethodName              = "/webitel.im.service.thread.v1.ThreadManagement/Create"
+	ThreadManagement_AddMember_FullMethodName           = "/webitel.im.service.thread.v1.ThreadManagement/AddMember"
+	ThreadManagement_Transfer_FullMethodName            = "/webitel.im.service.thread.v1.ThreadManagement/Transfer"
+	ThreadManagement_RemoveMember_FullMethodName        = "/webitel.im.service.thread.v1.ThreadManagement/RemoveMember"
+	ThreadManagement_CompleteBotControl_FullMethodName  = "/webitel.im.service.thread.v1.ThreadManagement/CompleteBotControl"
+	ThreadManagement_HandBackToBot_FullMethodName       = "/webitel.im.service.thread.v1.ThreadManagement/HandBackToBot"
+	ThreadManagement_TakeOverFromBot_FullMethodName     = "/webitel.im.service.thread.v1.ThreadManagement/TakeOverFromBot"
+	ThreadManagement_SetCrmContact_FullMethodName       = "/webitel.im.service.thread.v1.ThreadManagement/SetCrmContact"
+	ThreadManagement_SetVariables_FullMethodName        = "/webitel.im.service.thread.v1.ThreadManagement/SetVariables"
+	ThreadManagement_SearchVariables_FullMethodName     = "/webitel.im.service.thread.v1.ThreadManagement/SearchVariables"
+	ThreadManagement_LocateVariables_FullMethodName     = "/webitel.im.service.thread.v1.ThreadManagement/LocateVariables"
+	ThreadManagement_FlushVariables_FullMethodName      = "/webitel.im.service.thread.v1.ThreadManagement/FlushVariables"
+	ThreadManagement_MergeContactThreads_FullMethodName = "/webitel.im.service.thread.v1.ThreadManagement/MergeContactThreads"
 )
 
 // ThreadManagementClient is the client API for ThreadManagement service.
@@ -81,6 +82,12 @@ type ThreadManagementClient interface {
 	SearchVariables(ctx context.Context, in *SearchVariablesRequest, opts ...grpc.CallOption) (*SearchVariablesResponse, error)
 	LocateVariables(ctx context.Context, in *LocateVariablesRequest, opts ...grpc.CallOption) (*ThreadVariables, error)
 	FlushVariables(ctx context.Context, in *FlushVariablesRequest, opts ...grpc.CallOption) (*ThreadVariables, error)
+	// Hands over thread membership of an anonymous (guest) contact (source)
+	// to the authenticated contact (target) it was linked to. A target's older
+	// DIRECT thread with the same bot is absorbed into the survivor thread;
+	// history of absorbed threads stays readable via HistoryMessage.origin_thread_id.
+	// Idempotent: a repeated call reports already merged threads as already_done.
+	MergeContactThreads(ctx context.Context, in *MergeContactThreadsRequest, opts ...grpc.CallOption) (*MergeContactThreadsResponse, error)
 }
 
 type threadManagementClient struct {
@@ -244,6 +251,15 @@ func (c *threadManagementClient) FlushVariables(ctx context.Context, in *FlushVa
 	return out, nil
 }
 
+func (c *threadManagementClient) MergeContactThreads(ctx context.Context, in *MergeContactThreadsRequest, opts ...grpc.CallOption) (*MergeContactThreadsResponse, error) {
+	out := new(MergeContactThreadsResponse)
+	err := c.cc.Invoke(ctx, ThreadManagement_MergeContactThreads_FullMethodName, in, out, opts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
 // ThreadManagementServer is the server API for ThreadManagement service.
 // All implementations must embed UnimplementedThreadManagementServer
 // for forward compatibility
@@ -287,6 +303,12 @@ type ThreadManagementServer interface {
 	SearchVariables(context.Context, *SearchVariablesRequest) (*SearchVariablesResponse, error)
 	LocateVariables(context.Context, *LocateVariablesRequest) (*ThreadVariables, error)
 	FlushVariables(context.Context, *FlushVariablesRequest) (*ThreadVariables, error)
+	// Hands over thread membership of an anonymous (guest) contact (source)
+	// to the authenticated contact (target) it was linked to. A target's older
+	// DIRECT thread with the same bot is absorbed into the survivor thread;
+	// history of absorbed threads stays readable via HistoryMessage.origin_thread_id.
+	// Idempotent: a repeated call reports already merged threads as already_done.
+	MergeContactThreads(context.Context, *MergeContactThreadsRequest) (*MergeContactThreadsResponse, error)
 	mustEmbedUnimplementedThreadManagementServer()
 }
 
@@ -344,6 +366,9 @@ func (UnimplementedThreadManagementServer) LocateVariables(context.Context, *Loc
 }
 func (UnimplementedThreadManagementServer) FlushVariables(context.Context, *FlushVariablesRequest) (*ThreadVariables, error) {
 	return nil, status.Errorf(codes.Unimplemented, "method FlushVariables not implemented")
+}
+func (UnimplementedThreadManagementServer) MergeContactThreads(context.Context, *MergeContactThreadsRequest) (*MergeContactThreadsResponse, error) {
+	return nil, status.Errorf(codes.Unimplemented, "method MergeContactThreads not implemented")
 }
 func (UnimplementedThreadManagementServer) mustEmbedUnimplementedThreadManagementServer() {}
 
@@ -664,6 +689,24 @@ func _ThreadManagement_FlushVariables_Handler(srv interface{}, ctx context.Conte
 	return interceptor(ctx, in, info, handler)
 }
 
+func _ThreadManagement_MergeContactThreads_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(MergeContactThreadsRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(ThreadManagementServer).MergeContactThreads(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: ThreadManagement_MergeContactThreads_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(ThreadManagementServer).MergeContactThreads(ctx, req.(*MergeContactThreadsRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
 // ThreadManagement_ServiceDesc is the grpc.ServiceDesc for ThreadManagement service.
 // It's only intended for direct use with grpc.RegisterService,
 // and not to be introspected or modified (even as a copy)
@@ -738,6 +781,10 @@ var ThreadManagement_ServiceDesc = grpc.ServiceDesc{
 		{
 			MethodName: "FlushVariables",
 			Handler:    _ThreadManagement_FlushVariables_Handler,
+		},
+		{
+			MethodName: "MergeContactThreads",
+			Handler:    _ThreadManagement_MergeContactThreads_Handler,
 		},
 	},
 	Streams:  []grpc.StreamDesc{},
