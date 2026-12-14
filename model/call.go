@@ -51,6 +51,7 @@ const (
 	CallEndpointTypeUser        = "user"
 	CallEndpointTypeGateway     = "gateway"
 	CallEndpointTypeDestination = "dest"
+	CallEndpointTypeIM          = "im"
 )
 
 const (

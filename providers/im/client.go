@@ -3,6 +3,7 @@ package im
 import (
 	"context"
 	"crypto/tls"
+	"fmt"
 	"net/http"
 	"sync"
 
@@ -15,12 +16,14 @@ import (
 	p "github.com/webitel/flow_manager/gen/im/api/gateway/v1"
 	providers "github.com/webitel/flow_manager/gen/im/service/provider/v1"
 	t "github.com/webitel/flow_manager/gen/im/service/thread/v1"
+	v "github.com/webitel/flow_manager/gen/im/service/voip/v1"
 	"github.com/webitel/flow_manager/model"
 )
 
 const (
 	ServiceNameGateway = "im-gateway-service"
 	ServiceNameThread  = "im-thread-service"
+	ServiceNameAccount = "im-account-service"
 )
 
 type Client struct {
@@ -35,6 +38,7 @@ type Client struct {
 	viberService        *wbt.Client[providers.ViberServiceClient]
 	customService       *wbt.Client[providers.CustomServiceClient]
 	conversationService *wbt.Client[t.ConversationServiceClient]
+	voipService         *wbt.Client[v.IdentityClient]
 	log                 *wlog.Logger
 	ctx                 context.Context
 	tls                 *tls.Config
@@ -117,6 +121,17 @@ func (cm *Client) Start() error {
 
 			return
 		}
+
+		if cm.voipService, err = wbt.NewClient(
+			cm.consulAddr,
+			ServiceNameAccount,
+			v.NewIdentityClient,
+			opts...,
+		); err != nil {
+			cm.log.Error("creating im voip service connection", wlog.Err(err))
+
+			return
+		}
 	})
 
 	return err
@@ -152,6 +167,29 @@ func (cm *Client) BatchReportFlowLost(ctx context.Context, batch []*model.Report
 	return nil
 }
 
+// GetVoipContact resolves the IM contact to the SIP AOR to route a call to.
+// Returns nil when the contact was not found.
+func (cm *Client) GetVoipContact(ctx context.Context, domainId int64, id string) (*v.Contact, error) {
+	if cm.voipService == nil {
+		return nil, fmt.Errorf("im voip service is not started")
+	}
+// todo push internal && user_id
+	res, err := cm.voipService.Api.GetContact(ctx, &v.ContactRequest{
+		Size: 1,
+		Dc:   domainId,
+		Id:   []string{id},
+	})
+	if err != nil {
+		return nil, err
+	}
+
+	if len(res.GetData()) == 0 {
+		return nil, nil
+	}
+
+	return res.GetData()[0], nil
+}
+
 func (cm *Client) Stop() {
 	cm.log.Debug("stopping " + ServiceNameGateway + " client")
 	_ = cm.messageService.Close()
@@ -175,6 +213,12 @@ func (cm *Client) Stop() {
 
 	if err := cm.conversationService.Close(); err != nil {
 		cm.log.Error("closing conversation service gracefully", wlog.Err(err))
+	}
+
+	if cm.voipService != nil {
+		if err := cm.voipService.Close(); err != nil {
+			cm.log.Error("closing im voip service connection gracefully", wlog.Err(err))
+		}
 	}
 
 	if cm.identification == nil {

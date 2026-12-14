@@ -1,0 +1,39 @@
+package model
+
+import "context"
+
+// ImVoipContact is the SIP route of the IM contact resolved by im-account-service (voip.Identity).
+type ImVoipContact struct {
+	Id        string // SIP user
+	Name      string
+	Realm     string
+	Variables map[string]string
+	// BotFlowId is the voice flow schema of the IM bot to handle calls to it ; 0 - not a bot.
+	BotFlowId int64
+	// HangupCause is set when the call to this contact must not be originated.
+	HangupCause string
+}
+
+func (c *ImVoipContact) Destination() string {
+	return c.Id + "@" + c.Realm
+}
+
+type ImVoipResolver interface {
+	GetVoipContact(ctx context.Context, domainId int64, id string) (*ImVoipContact, *AppError)
+}
+
+// SipCodeToHangupCause maps the SIP decline status of the voip contact to the FreeSWITCH hangup cause.
+func SipCodeToHangupCause(code int32) string {
+	switch code {
+	case 404:
+		return "UNALLOCATED_NUMBER"
+	case 480:
+		return "NO_USER_RESPONSE"
+	case 486:
+		return "USER_BUSY"
+	case 603:
+		return "CALL_REJECTED"
+	default:
+		return "CALL_REJECTED"
+	}
+}

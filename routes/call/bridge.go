@@ -58,7 +58,7 @@ func (r *Router) bridge(ctx context.Context, scope *flow.Flow, call model.Call, 
 	codecs, _ := getArrayStringFromMap("codecs", props)
 
 	var e []*model.Endpoint
-	e, err = getRemoteEndpoints(r, call, endpoints)
+	e, err = getRemoteEndpoints(ctx, r, call, endpoints)
 	if err != nil {
 		return model.CallResponseError, err
 	}
@@ -122,7 +122,7 @@ func (r *Router) bridge(ctx context.Context, scope *flow.Flow, call model.Call, 
 	return model.CallResponseOK, nil
 }
 
-func getRemoteEndpoints(r *Router, call model.Call, endpoints model.Applications) ([]*model.Endpoint, *model.AppError) {
+func getRemoteEndpoints(ctx context.Context, r *Router, call model.Call, endpoints model.Applications) ([]*model.Endpoint, *model.AppError) {
 	length := len(endpoints)
 	endp, err := r.fm.Store.Endpoint().Get(int64(call.DomainId()), "NAME", "NUMBER", endpoints)
 	if err != nil {
@@ -145,6 +145,7 @@ func getRemoteEndpoints(r *Router, call model.Call, endpoints model.Applications
 			e.Variables = getVars(endpoints[key], e.Variables)
 
 		case "im":
+			resolveImEndpoint(ctx, r, call, e, endpoints[key])
 			e.Variables = getVars(endpoints[key], e.Variables)
 
 		case "user":
@@ -172,6 +173,56 @@ func getRemoteEndpoints(r *Router, call model.Call, endpoints model.Applications
 	}
 
 	return endp, nil
+}
+
+// resolveImEndpoint fills the IM endpoint with the SIP route from im-account-service.
+// The IM contact id is taken from endpoint "extension" (or "id").
+func resolveImEndpoint(ctx context.Context, r *Router, call model.Call, e *model.Endpoint, src model.ApplicationObject) {
+	id := getStringValueFromMap("extension", src, "")
+	if id == "" {
+		id = getStringValueFromMap("id", src, "")
+	}
+
+	resolver := r.fm.ImVoip()
+	if id == "" || resolver == nil {
+		e.HangupCause = "UNALLOCATED_NUMBER"
+		return
+	}
+
+	contact, err := resolver.GetVoipContact(ctx, int64(call.DomainId()), id)
+	if err != nil {
+		call.Log().Error("resolve im endpoint "+id+": "+err.Error(), wlog.Err(err))
+		e.HangupCause = "DESTINATION_OUT_OF_ORDER"
+		return
+	}
+
+	if contact == nil {
+		e.HangupCause = "UNALLOCATED_NUMBER"
+		return
+	}
+
+	if contact.HangupCause != "" {
+		e.HangupCause = contact.HangupCause
+		return
+	}
+
+	name := contact.Name
+	if name == "" {
+		name = contact.Id
+	}
+
+	e.Destination = model.NewString(contact.Destination())
+	e.Name = model.NewString(name)
+	e.Number = model.NewString(contact.Id)
+	e.Variables = append(e.Variables,
+		"sip_h_X-Webitel-Direction=internal",
+		fmt.Sprintf("sip_h_X-Webitel-Domain-Id=%d", call.DomainId()),
+		fmt.Sprintf("effective_callee_id_name='%s'", name),
+		fmt.Sprintf("effective_callee_id_number=%s", contact.Id),
+	)
+	for k, v := range contact.Variables {
+		e.Variables = append(e.Variables, fmt.Sprintf("%s='%s'", k, v))
+	}
 }
 
 func replaceBridgeRequest(c model.Connection, arr interface{}) (model.Applications, *model.AppError) {
