@@ -80,6 +80,10 @@ func (r *Router) imInboundSchema(call *callParser) (schemaId int, ok bool) {
 
 	cause := ""
 	resolver := r.fm.ImVoip()
+	if resolver != nil {
+		setImCallerName(call, resolver, from)
+	}
+
 	if resolver == nil {
 		call.Log().Error("im call to " + call.Destination() + ": im voip resolver is not configured")
 		cause = "SERVICE_UNAVAILABLE"
@@ -103,6 +107,27 @@ func (r *Router) imInboundSchema(call *callParser) (schemaId int, ok bool) {
 	}
 
 	return 0, true
+}
+
+// setImCallerName sets the caller name of the IM call from the caller's IM contact.
+func setImCallerName(call *callParser, resolver model.ImVoipResolver, from *model.CallEndpoint) {
+	if from.Number == "" {
+		return
+	}
+
+	caller, err := resolver.GetVoipContact(call.Context(), int64(call.DomainId()), from.Number)
+	if err != nil {
+		call.Log().Error("resolve im caller "+from.Number+": "+err.Error(), wlog.Err(err))
+		return
+	}
+
+	if caller == nil || caller.Name == "" || caller.Name == from.Name {
+		return
+	}
+
+	if _, err = call.UpdateCid(call.Context(), &caller.Name, nil, nil); err != nil {
+		call.Log().Err(err)
+	}
 }
 
 func (r *Router) Handle(conn model.Connection) *model.AppError {
