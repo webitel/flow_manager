@@ -455,6 +455,12 @@ func (f *FlowManager) Callback() *CallbackResolver {
 	return f.cbr
 }
 
+// ImVoip resolves IM contacts to the SIP route ; nil when the IM server is not configured.
+func (f *FlowManager) ImVoip() model.ImVoipResolver {
+	r, _ := f.imServer.(model.ImVoipResolver)
+	return r
+}
+
 func (f *FlowManager) Meeting() *meeting.Client {
 	return f.meeting
 }

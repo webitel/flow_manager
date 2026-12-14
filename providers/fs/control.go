@@ -174,12 +174,13 @@ func (c *Connection) Bridge(ctx context.Context, call model.Call, strategy strin
 				end = append(end, fmt.Sprintf("[%s]sofia/sip/%s@%s", e.ToStringVariables(), *e.Destination, call.DomainName()))
 			}
 		case "im":
-			if e == nil || e.Destination == nil {
+			if e != nil && e.HangupCause != "" {
+				end = append(end, "error/"+e.HangupCause)
+			} else if e == nil || e.Destination == nil {
 				end = append(end, "error/UNALLOCATED_NUMBER")
-			} else if e.Dnd != nil && *e.Dnd {
-				end = append(end, "error/USER_BUSY")
 			} else {
-				end = append(end, fmt.Sprintf("[%s]sofia/sip/%s@%s", e.ToStringVariables(), *e.Destination, call.DomainName()))
+				// destination is resolved SIP AOR: user@realm
+				end = append(end, fmt.Sprintf("[%s]sofia/sip/%s", e.ToStringVariables(), *e.Destination))
 			}
 		}
 	}

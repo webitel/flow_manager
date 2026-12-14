@@ -19,13 +19,16 @@ import (
 const _ = grpc.SupportPackageIsVersion7
 
 const (
-	Contacts_SearchContact_FullMethodName = "/webitel.im.service.contact.v1.Contacts/SearchContact"
-	Contacts_CreateContact_FullMethodName = "/webitel.im.service.contact.v1.Contacts/CreateContact"
-	Contacts_UpdateContact_FullMethodName = "/webitel.im.service.contact.v1.Contacts/UpdateContact"
-	Contacts_DeleteContact_FullMethodName = "/webitel.im.service.contact.v1.Contacts/DeleteContact"
-	Contacts_Patch_FullMethodName         = "/webitel.im.service.contact.v1.Contacts/Patch"
-	Contacts_Upsert_FullMethodName        = "/webitel.im.service.contact.v1.Contacts/Upsert"
-	Contacts_Locate_FullMethodName        = "/webitel.im.service.contact.v1.Contacts/Locate"
+	Contacts_SearchContact_FullMethodName       = "/webitel.im.service.contact.v1.Contacts/SearchContact"
+	Contacts_CreateContact_FullMethodName       = "/webitel.im.service.contact.v1.Contacts/CreateContact"
+	Contacts_UpdateContact_FullMethodName       = "/webitel.im.service.contact.v1.Contacts/UpdateContact"
+	Contacts_DeleteContact_FullMethodName       = "/webitel.im.service.contact.v1.Contacts/DeleteContact"
+	Contacts_Patch_FullMethodName               = "/webitel.im.service.contact.v1.Contacts/Patch"
+	Contacts_Upsert_FullMethodName              = "/webitel.im.service.contact.v1.Contacts/Upsert"
+	Contacts_Locate_FullMethodName              = "/webitel.im.service.contact.v1.Contacts/Locate"
+	Contacts_LinkContacts_FullMethodName        = "/webitel.im.service.contact.v1.Contacts/LinkContacts"
+	Contacts_CompleteContactLink_FullMethodName = "/webitel.im.service.contact.v1.Contacts/CompleteContactLink"
+	Contacts_GetContactLink_FullMethodName      = "/webitel.im.service.contact.v1.Contacts/GetContactLink"
 )
 
 // ContactsClient is the client API for Contacts service.
@@ -39,6 +42,12 @@ type ContactsClient interface {
 	Patch(ctx context.Context, in *PatchContactRequest, opts ...grpc.CallOption) (*Contact, error)
 	Upsert(ctx context.Context, in *CreateContactRequest, opts ...grpc.CallOption) (*Contact, error)
 	Locate(ctx context.Context, in *LocateContactRequest, opts ...grpc.CallOption) (*LocateContactResponse, error)
+	// Records a link of an anonymous (guest) Contact to an authenticated Contact.
+	LinkContacts(ctx context.Context, in *LinkContactsRequest, opts ...grpc.CallOption) (*ContactLink, error)
+	// Marks a pending Contact link as completed (hand-over done).
+	CompleteContactLink(ctx context.Context, in *CompleteContactLinkRequest, opts ...grpc.CallOption) (*ContactLink, error)
+	// Returns a Contact link by its source or target Contact.
+	GetContactLink(ctx context.Context, in *GetContactLinkRequest, opts ...grpc.CallOption) (*ContactLink, error)
 }
 
 type contactsClient struct {
@@ -112,6 +121,33 @@ func (c *contactsClient) Locate(ctx context.Context, in *LocateContactRequest, o
 	return out, nil
 }
 
+func (c *contactsClient) LinkContacts(ctx context.Context, in *LinkContactsRequest, opts ...grpc.CallOption) (*ContactLink, error) {
+	out := new(ContactLink)
+	err := c.cc.Invoke(ctx, Contacts_LinkContacts_FullMethodName, in, out, opts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *contactsClient) CompleteContactLink(ctx context.Context, in *CompleteContactLinkRequest, opts ...grpc.CallOption) (*ContactLink, error) {
+	out := new(ContactLink)
+	err := c.cc.Invoke(ctx, Contacts_CompleteContactLink_FullMethodName, in, out, opts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *contactsClient) GetContactLink(ctx context.Context, in *GetContactLinkRequest, opts ...grpc.CallOption) (*ContactLink, error) {
+	out := new(ContactLink)
+	err := c.cc.Invoke(ctx, Contacts_GetContactLink_FullMethodName, in, out, opts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
 // ContactsServer is the server API for Contacts service.
 // All implementations must embed UnimplementedContactsServer
 // for forward compatibility
@@ -123,6 +159,12 @@ type ContactsServer interface {
 	Patch(context.Context, *PatchContactRequest) (*Contact, error)
 	Upsert(context.Context, *CreateContactRequest) (*Contact, error)
 	Locate(context.Context, *LocateContactRequest) (*LocateContactResponse, error)
+	// Records a link of an anonymous (guest) Contact to an authenticated Contact.
+	LinkContacts(context.Context, *LinkContactsRequest) (*ContactLink, error)
+	// Marks a pending Contact link as completed (hand-over done).
+	CompleteContactLink(context.Context, *CompleteContactLinkRequest) (*ContactLink, error)
+	// Returns a Contact link by its source or target Contact.
+	GetContactLink(context.Context, *GetContactLinkRequest) (*ContactLink, error)
 	mustEmbedUnimplementedContactsServer()
 }
 
@@ -150,6 +192,15 @@ func (UnimplementedContactsServer) Upsert(context.Context, *CreateContactRequest
 }
 func (UnimplementedContactsServer) Locate(context.Context, *LocateContactRequest) (*LocateContactResponse, error) {
 	return nil, status.Errorf(codes.Unimplemented, "method Locate not implemented")
+}
+func (UnimplementedContactsServer) LinkContacts(context.Context, *LinkContactsRequest) (*ContactLink, error) {
+	return nil, status.Errorf(codes.Unimplemented, "method LinkContacts not implemented")
+}
+func (UnimplementedContactsServer) CompleteContactLink(context.Context, *CompleteContactLinkRequest) (*ContactLink, error) {
+	return nil, status.Errorf(codes.Unimplemented, "method CompleteContactLink not implemented")
+}
+func (UnimplementedContactsServer) GetContactLink(context.Context, *GetContactLinkRequest) (*ContactLink, error) {
+	return nil, status.Errorf(codes.Unimplemented, "method GetContactLink not implemented")
 }
 func (UnimplementedContactsServer) mustEmbedUnimplementedContactsServer() {}
 
@@ -290,6 +341,60 @@ func _Contacts_Locate_Handler(srv interface{}, ctx context.Context, dec func(int
 	return interceptor(ctx, in, info, handler)
 }
 
+func _Contacts_LinkContacts_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(LinkContactsRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(ContactsServer).LinkContacts(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: Contacts_LinkContacts_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(ContactsServer).LinkContacts(ctx, req.(*LinkContactsRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _Contacts_CompleteContactLink_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(CompleteContactLinkRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(ContactsServer).CompleteContactLink(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: Contacts_CompleteContactLink_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(ContactsServer).CompleteContactLink(ctx, req.(*CompleteContactLinkRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _Contacts_GetContactLink_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(GetContactLinkRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(ContactsServer).GetContactLink(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: Contacts_GetContactLink_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(ContactsServer).GetContactLink(ctx, req.(*GetContactLinkRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
 // Contacts_ServiceDesc is the grpc.ServiceDesc for Contacts service.
 // It's only intended for direct use with grpc.RegisterService,
 // and not to be introspected or modified (even as a copy)
@@ -324,6 +429,18 @@ var Contacts_ServiceDesc = grpc.ServiceDesc{
 		{
 			MethodName: "Locate",
 			Handler:    _Contacts_Locate_Handler,
+		},
+		{
+			MethodName: "LinkContacts",
+			Handler:    _Contacts_LinkContacts_Handler,
+		},
+		{
+			MethodName: "CompleteContactLink",
+			Handler:    _Contacts_CompleteContactLink_Handler,
+		},
+		{
+			MethodName: "GetContactLink",
+			Handler:    _Contacts_GetContactLink_Handler,
 		},
 	},
 	Streams:  []grpc.StreamDesc{},

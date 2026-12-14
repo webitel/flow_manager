@@ -357,7 +357,7 @@ func (c *Connection) setCallInfo(dump *eventsocket.Event) {
 			Number: dump.Get("Caller-Orig-Caller-ID-Number"),
 		}
 	} else if c.origin == originIM {
-		c.from.Type = "im"
+		c.from.Type = model.CallEndpointTypeIM
 		c.from.Number = dump.Get("Caller-Caller-ID-Number")
 		c.from.Name = dump.Get("Caller-Caller-ID-Name")
 		c.webCall = "im" // TODO, fixme, need to check if this is correct, maybe we need to set webCall to "im" only if the call is from IM

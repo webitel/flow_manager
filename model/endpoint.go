@@ -18,6 +18,8 @@ type Endpoint struct {
 	Variables   pq.StringArray    `json:"variables" db:"variables"`
 	Params      map[string]string `json:"parameters"`
 	HasPush     *bool             `json:"has_push" db:"has_push"`
+	// HangupCause - do not originate, fail this endpoint with the cause (im)
+	HangupCause string `json:"hangup_cause,omitempty" db:"-"`
 }
 
 func (e *Endpoint) ToStringVariables() string {
