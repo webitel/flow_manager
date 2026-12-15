@@ -157,7 +157,7 @@ from (
 			   (count(distinct a.id) filter ( where a.status = 'online' and ac.state = 'waiting' ))::varchar as waiting
 		from call_center.cc_queue q
 				 inner join call_center.cc_queue_skill qs on qs.queue_id = q.id
-				 inner join call_center.cc_skill_in_agent sa
+				 inner join call_center.cc_skill_in_agent_effective sa
 							on sa.skill_id = qs.skill_id and sa.capacity between qs.min_capacity and qs.max_capacity
 				 inner join call_center.cc_agent a on a.id = sa.agent_id and (q.team_id isnull or q.team_id = a.team_id)
 				 left join call_center.cc_agent_channel ac on ac.agent_id = a.id and ac.channel = :Channel::text
