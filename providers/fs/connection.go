@@ -564,6 +564,7 @@ func (c *Connection) DumpExportVariables() map[string]string {
 	c.RUnlock()
 
 	res := make(map[string]string)
+
 	if len(vars) > 0 {
 		for _, v := range vars {
 			res[v], _ = c.Get(v)
