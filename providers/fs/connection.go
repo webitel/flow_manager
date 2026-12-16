@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"net/http"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -559,11 +560,13 @@ func (c *Connection) ClearExportVariables() {
 
 func (c *Connection) DumpExportVariables() map[string]string {
 	c.RLock()
-	defer c.RUnlock()
+	vars := slices.Clone(c.exportVariables)
+	c.RUnlock()
 
 	res := make(map[string]string)
-	if len(c.exportVariables) > 0 {
-		for _, v := range c.exportVariables {
+
+	if len(vars) > 0 {
+		for _, v := range vars {
 			res[v], _ = c.Get(v)
 		}
 	}

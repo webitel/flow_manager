@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"net/url"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -129,8 +130,12 @@ func (c *Connection) Bridge(ctx context.Context, call model.Call, strategy strin
 		dialString += ",absolute_codec_string='" + strings.Join(codecs, ",") + "'"
 	}
 
-	if len(c.exportVariables) > 0 {
-		for _, v := range c.exportVariables {
+	c.RLock()
+	exportVariables := slices.Clone(c.exportVariables)
+	c.RUnlock()
+
+	if len(exportVariables) > 0 {
+		for _, v := range exportVariables {
 			if val, ok := c.Get(v); ok {
 				dialString += fmt.Sprintf(",'%s%s'='%s'", exportedPrefix, v, val)
 			}
@@ -217,7 +222,9 @@ func (c *Connection) Export(ctx context.Context, vars []string) (model.Response,
 
 		exp[exportedPrefix+v], _ = c.Get(v)
 
+		c.Lock()
 		c.exportVariables = append(c.exportVariables, v)
+		c.Unlock()
 	}
 
 	if len(exp) > 0 {

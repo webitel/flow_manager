@@ -1,9 +1,14 @@
 package fs
 
 import (
+	"context"
+	"fmt"
 	"slices"
+	"sync"
 	"testing"
+	"time"
 
+	"github.com/webitel/flow_manager/model"
 	"github.com/webitel/flow_manager/providers/fs/eventsocket"
 )
 
@@ -67,5 +72,62 @@ func TestConnection_initTransferExportVariables(t *testing.T) {
 				t.Errorf("Connection.initTransferExportVariables() got: %#v want%#v", tt.connection.exportVariables, tt.want)
 			}
 		})
+	}
+}
+
+func TestConnection_ExportVariablesConcurrent(t *testing.T) {
+	t.Parallel()
+
+	c := &Connection{
+		stopped:   true,
+		variables: model.NewThreadSafeStringMap(),
+	}
+
+	const (
+		workers = 8
+		rounds  = 200
+	)
+
+	var wg sync.WaitGroup
+	for i := range workers {
+		wg.Add(3)
+		go func() {
+			defer wg.Done()
+
+			for range rounds {
+				if _, err := c.Export(context.Background(), []string{fmt.Sprintf("v%d", i)}); err != nil {
+					t.Errorf("Export() error: %v", err)
+
+					return
+				}
+			}
+		}()
+		go func() {
+			defer wg.Done()
+
+			for range rounds {
+				c.ClearExportVariables()
+			}
+		}()
+		go func() {
+			defer wg.Done()
+
+			for range rounds {
+				c.DumpExportVariables()
+			}
+		}()
+	}
+
+	done := make(chan struct{})
+
+	go func() {
+		wg.Wait()
+		close(done)
+	}()
+
+	select {
+	case <-done:
+	case <-time.After(5 * time.Second):
+		t.Fatal("export variables deadlocked")
 	}
 }
