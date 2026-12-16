@@ -29,6 +29,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"time"
 )
 
@@ -44,17 +45,33 @@ var errTimeout = errors.New("Timeout")
 // Connection is the event socket connection handler.
 type Connection struct {
 	conn          net.Conn
+	in            *receiveReader
 	reader        *bufio.Reader
 	textreader    *fs_reader.Reader
 	err           chan error
 	cmd, api, evt chan *Event
 }
 
+type receiveReader struct {
+	io.Reader
+	received atomic.Bool
+}
+
+func (r *receiveReader) Read(p []byte) (int, error) {
+	n, err := r.Reader.Read(p)
+	if n > 0 {
+		r.received.Store(true)
+	}
+	return n, err
+}
+
 // newConnection allocates a new Connection and initialize its buffers.
 func newConnection(c net.Conn) *Connection {
+	in := &receiveReader{Reader: c}
 	h := Connection{
 		conn:   c,
-		reader: bufio.NewReaderSize(c, bufferSize),
+		in:     in,
+		reader: bufio.NewReaderSize(in, bufferSize),
 		err:    make(chan error, 1),
 		cmd:    make(chan *Event),
 		api:    make(chan *Event),
@@ -264,6 +281,11 @@ func (h *Connection) RemoteAddr() net.Addr {
 	return h.conn.RemoteAddr()
 }
 
+// Received reports whether the peer has sent any data on the connection.
+func (h *Connection) Received() bool {
+	return h.in.received.Load()
+}
+
 // Close terminates the connection.
 func (h *Connection) Close() {
 	h.conn.Close()
@@ -349,6 +371,13 @@ func (h *Connection) Send(command string) (*Event, error) {
 
 	_, err = fmt.Fprintf(h.conn, "%s\r\n\r\n", command)
 	if err != nil {
+		if errors.Is(err, net.ErrClosed) {
+			select {
+			case readErr := <-h.err:
+				return nil, readErr
+			default:
+			}
+		}
 		return nil, err
 	}
 
