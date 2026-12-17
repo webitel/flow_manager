@@ -165,15 +165,17 @@ where event_id = :EventId and state = 'processing' and locked_by = :Owner`, map[
 
 func (s *SqlEmailEventStore) DeleteAcceptedBefore(ctx context.Context, age time.Duration, limit int) (int64, *model.AppError) {
 	// Batches with SKIP LOCKED keep cleanups of several instances from waiting on each other.
-	res, err := s.GetMaster().WithContext(ctx).Exec(`delete from flow.email_event
-where event_id in (
+	// The CTE runs once; an IN subquery may be rescanned and pass the limit.
+	res, err := s.GetMaster().WithContext(ctx).Exec(`with batch as (
     select event_id from flow.email_event
     where state = 'accepted' and accepted_at < now() - :AgeMs * interval '1 millisecond'
       and coalesce(route_state, '') not in ('pending', 'joining', 'resolving')
     order by accepted_at, event_id
     limit :Limit
     for update skip locked
-)`, map[string]any{
+)
+delete from flow.email_event
+where event_id in (select event_id from batch)`, map[string]any{
 		"AgeMs": age.Milliseconds(),
 		"Limit": limit,
 	})
@@ -182,15 +184,17 @@ where event_id in (
 }
 
 func (s *SqlEmailEventStore) DeleteFailedBefore(ctx context.Context, age time.Duration, limit int) (int64, *model.AppError) {
-	res, err := s.GetMaster().WithContext(ctx).Exec(`delete from flow.email_event
-where event_id in (
+	// The CTE runs once; an IN subquery may be rescanned and pass the limit.
+	res, err := s.GetMaster().WithContext(ctx).Exec(`with batch as (
     select event_id from flow.email_event
     where state = 'failed' and updated_at < now() - :AgeMs * interval '1 millisecond'
       and coalesce(route_state, '') not in ('pending', 'joining', 'resolving')
     order by updated_at, event_id
     limit :Limit
     for update skip locked
-)`, map[string]any{
+)
+delete from flow.email_event
+where event_id in (select event_id from batch)`, map[string]any{
 		"AgeMs": age.Milliseconds(),
 		"Limit": limit,
 	})
