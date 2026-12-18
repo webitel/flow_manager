@@ -16,8 +16,9 @@ var ResponseOK = Response{"SUCCESS"}
 var ResponseErr = Response{"FAIL"}
 
 type router struct {
-	fm   *app.FlowManager
-	apps ApplicationHandlers
+	fm        *app.FlowManager
+	apps      ApplicationHandlers
+	httpGuard *httpGuard
 }
 
 func (r Response) String() string {
@@ -26,7 +27,8 @@ func (r Response) String() string {
 
 func NewRouter(fm *app.FlowManager) Router {
 	var router = &router{
-		fm: fm,
+		fm:        fm,
+		httpGuard: newHttpGuard(fm.Config().HttpRequest),
 	}
 
 	router.apps = ApplicationsHandlers(router)
