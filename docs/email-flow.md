@@ -32,6 +32,12 @@ attempt of the Thread, and the Flow goes on with its next step. When Email
 distribution is enabled, `call_center` assigns the attempt asynchronously; the
 Flow neither waits for an agent nor receives queue events.
 
+Optional arguments: `priority` (integer `0–2147483647`, default `0`),
+`extraEmailCount` (`true` lets the email use the agents' Extra capacity,
+default `false`) and `agent.id` or `agent.extension`, the preferred (Sticky)
+agent; `agent.id` wins when both are set. An invalid `priority` or `agent.id`
+fails the application.
+
 The Thread and `email_event_id` come from the event, never from Flow variables.
 `call_center` keeps one active attempt per Thread, so a Flow started twice for
 the same event, or another email of a Thread that is already queued, creates no
@@ -46,3 +52,14 @@ IMAP path, fail the application. A failed join sets
 `cc_join_error` to its ID, such as `email.join_queue.queue_disabled` or
 `email.join_queue.queue_type` for a disabled queue or a queue of another type;
 a successful join clears it.
+
+## lastBridged
+
+Finds the agent of the latest handled email from `number` within `hours`, to
+pass it to `joinQueue`. `set` maps variables to `agent_id`, `extension` or
+`queue_id`; with no match they are `""`. `filter.queue_ids` limits the queues.
+
+```json
+{"lastBridged": {"number": "${from}", "hours": "72", "set": {"sticky_agent": "agent_id"}}}
+{"joinQueue": {"queue": {"name": "Support"}, "agent": {"id": "${sticky_agent}"}}}
+```

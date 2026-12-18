@@ -6,6 +6,7 @@ import (
 	"math/rand/v2"
 	"net/http"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/webitel/wlog"
@@ -23,7 +24,13 @@ type Queue struct {
 }
 
 type QueueJoinArg struct {
-	Queue Queue `json:"queue"`
+	Queue    Queue `json:"queue"`
+	Priority int32 `json:"priority"`
+	Agent    *struct {
+		Id        *int32  `json:"id"`
+		Extension *string `json:"extension"`
+	} `json:"agent"`
+	ExtraEmailCount bool `json:"extraEmailCount"`
 }
 
 // emailEventConnection is an EmailConnection started by an email-service event;
@@ -32,10 +39,17 @@ type emailEventConnection interface {
 	model.EmailConnection
 	EventId() string
 	ThreadId() int64
+	InitialFromAddress() string
 }
 
 type emailQueueJoiner interface {
 	EmailJoinToQueue(ctx context.Context, in *cc.EmailJoinToQueueRequest) (*cc.EmailJoinToQueueResponse, error)
+}
+
+type emailQueueService interface {
+	emailQueueJoiner
+	FindQueueByName(domainId int64, name string) (int32, *model.AppError)
+	GetAgentIdByExtension(domainId int64, extension string) (*int32, *model.AppError)
 }
 
 // joinRetry bounds retries of transient call_center errors; after a lost reply a retry
@@ -69,18 +83,7 @@ func (r *Router) joinQueue(ctx context.Context, scope *flow.Flow, conn model.Ema
 		return nil, err
 	}
 
-	queueId := argv.Queue.Id
-	if queueId == 0 && argv.Queue.Name != "" {
-		var err *model.AppError
-		if queueId, err = r.fm.FindQueueByName(event.DomainId(), argv.Queue.Name); err != nil {
-			return nil, err
-		}
-		if queueId == 0 {
-			return nil, queueNotFoundError(argv.Queue.Name)
-		}
-	}
-
-	return joinEmailQueue(ctx, r.fm, event, queueId, defaultJoinRetry)
+	return joinEmailQueue(ctx, r.fm, event, argv, defaultJoinRetry)
 }
 
 // queueNotFoundError reports a queue name with no queue; FindQueueByName returns 0 for it.
@@ -99,18 +102,46 @@ func setJoinError(ctx context.Context, conn model.EmailConnection, appErr *model
 	_, _ = conn.Set(ctx, model.Variables{"cc_join_error": errId})
 }
 
-// joinEmailQueue joins the Thread of the event and stores the cc_* variables.
-func joinEmailQueue(ctx context.Context, cli emailQueueJoiner, conn emailEventConnection, queueId int32, rt joinRetry) (model.Response, *model.AppError) {
+// joinEmailQueue freezes routing values once before any transport retry.
+func joinEmailQueue(ctx context.Context, cli emailQueueService, conn emailEventConnection, argv QueueJoinArg, rt joinRetry) (model.Response, *model.AppError) {
+	queueId := argv.Queue.Id
+	if queueId == 0 && argv.Queue.Name != "" {
+		var err *model.AppError
+		if queueId, err = cli.FindQueueByName(conn.DomainId(), argv.Queue.Name); err != nil {
+			return nil, err
+		}
+		if queueId == 0 {
+			return nil, queueNotFoundError(argv.Queue.Name)
+		}
+	}
 	if queueId <= 0 {
 		return nil, model.NewAppError("Email.JoinQueue", "email.join_queue.valid.queue", nil,
 			"queue id or name is required", http.StatusBadRequest)
 	}
+	var stickyAgentId int32
+	if argv.Agent != nil {
+		if argv.Agent.Id != nil {
+			stickyAgentId = *argv.Agent.Id
+		} else if argv.Agent.Extension != nil && strings.TrimSpace(*argv.Agent.Extension) != "" {
+			id, err := cli.GetAgentIdByExtension(conn.DomainId(), strings.TrimSpace(*argv.Agent.Extension))
+			if err != nil {
+				// Sticky is only a hint: join without a candidate, as call and chat do.
+				conn.Log().Warn("email join: agent extension lookup failed", wlog.Err(err))
+			} else if id != nil {
+				stickyAgentId = *id
+			}
+		}
+	}
 
 	req := &cc.EmailJoinToQueueRequest{
-		QueueId:      queueId,
-		ThreadId:     conn.ThreadId(),
-		EmailEventId: conn.EventId(),
-		DomainId:     conn.DomainId(),
+		QueueId:         queueId,
+		ThreadId:        conn.ThreadId(),
+		EmailEventId:    conn.EventId(),
+		DomainId:        conn.DomainId(),
+		Priority:        argv.Priority,
+		StickyAgentId:   stickyAgentId,
+		ExtraEmailCount: argv.ExtraEmailCount,
+		FromAddress:     conn.InitialFromAddress(),
 	}
 
 	res, err := callEmailJoin(ctx, cli, req, rt, conn.Log())
