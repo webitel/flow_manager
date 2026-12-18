@@ -192,12 +192,18 @@ func (s *Server) recoverLoop(ctx context.Context) {
 	ticker := time.NewTicker(recoverInterval)
 	defer ticker.Stop()
 
+	var failures repeated
 	for {
 		recovered, appErr := s.store.RecoverExpired(ctx)
 		switch {
-		case appErr != nil && ctx.Err() == nil:
-			s.log.Error("email event lease recovery failed", wlog.Err(appErr))
-		case recovered > 0:
+		case appErr != nil:
+			if ok, suppressed := failures.failed(time.Now()); ok && ctx.Err() == nil {
+				s.log.Error("email event lease recovery failed", wlog.Err(appErr), wlog.Int("suppressed", suppressed))
+			}
+		case failures.recovered():
+			s.log.Info("email event lease recovery works again")
+		}
+		if recovered > 0 {
 			s.log.Warn("expired email event leases recovered", wlog.Int64("events", recovered))
 		}
 
