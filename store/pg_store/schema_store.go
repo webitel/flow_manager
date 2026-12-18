@@ -1,6 +1,8 @@
 package sqlstore
 
 import (
+	"context"
+
 	"github.com/webitel/flow_manager/model"
 	"github.com/webitel/flow_manager/store"
 )
@@ -14,12 +16,12 @@ func NewSqlSchemaStore(sqlStore SqlStore) store.SchemaStore {
 	return st
 }
 
-func (s SqlSchemaStore) Get(domainId int64, id int) (*model.Schema, *model.AppError) {
+func (s SqlSchemaStore) Get(ctx context.Context, domainId int64, id int) (*model.Schema, *model.AppError) {
 	var out *model.Schema
-	if err := s.GetReplica().SelectOne(&out, `select s.id, s.domain_id, d.name as domain_name, s.name, s.scheme as schema, s.type, s.updated_at
+	if err := s.GetReplica().WithContext(ctx).SelectOne(&out, `select s.id, s.domain_id, d.name as domain_name, s.name, s.scheme as schema, s.type, s.updated_at
 from flow.acr_routing_scheme s
     inner join directory.wbt_domain d on d.dc = s.domain_id
-where s.domain_id = :DomainId and s.id = :Id`, map[string]interface{}{
+where s.domain_id = :DomainId and s.id = :Id`, map[string]any{
 		"DomainId": domainId,
 		"Id":       id,
 	}); err != nil {
@@ -29,15 +31,15 @@ where s.domain_id = :DomainId and s.id = :Id`, map[string]interface{}{
 	return out, nil
 }
 
-func (s SqlSchemaStore) GetUpdatedAt(domainId int64, id int) (int64, *model.AppError) {
+func (s SqlSchemaStore) GetUpdatedAt(ctx context.Context, domainId int64, id int) (int64, *model.AppError) {
 	var i int64
-	err := s.GetReplica().SelectOne(&i, `select s.updated_at
+
+	err := s.GetReplica().WithContext(ctx).SelectOne(&i, `select s.updated_at
 from flow.acr_routing_scheme s
-where id = :Id and domain_id = :DomainId::int8`, map[string]interface{}{
+where id = :Id and domain_id = :DomainId::int8`, map[string]any{
 		"Id":       id,
 		"DomainId": domainId,
 	})
-
 	if err != nil {
 		return 0, model.NewAppError("SqlSchemaStore.GetUpdatedAt", "store.sql_schema.get_time.app_error", nil, err.Error(), extractCodeFromErr(err))
 	}
@@ -63,7 +65,7 @@ func (s SqlSchemaStore) GetTransferredRouting(domainId int64, schemaId int) (*mo
 from flow.acr_routing_scheme sg
         left join directory.wbt_domain d on sg.domain_id = d.dc
         left join flow.calendar_timezones ct on d.timezone_id = ct.id
-where sg.id = :SchemaId and sg.domain_id = :DomainId`, map[string]interface{}{
+where sg.id = :SchemaId and sg.domain_id = :DomainId`, map[string]any{
 		"SchemaId": schemaId,
 		"DomainId": domainId,
 	})
@@ -79,7 +81,7 @@ func (s SqlSchemaStore) GetVariable(domainId int64, name string) (*model.SchemaV
 	var v *model.SchemaVariable
 	err := s.GetMaster().SelectOne(&v, `select value #>> '{}' as value, encrypt
 from flow.scheme_variable
-where domain_id = :DomainId and name = :Name`, map[string]interface{}{
+where domain_id = :DomainId and name = :Name`, map[string]any{
 		"DomainId": domainId,
 		"Name":     name,
 	})
@@ -97,7 +99,7 @@ values (:DomainId, :Name, :Value, :Encrypt)
 on conflict (domain_id, name)
     do update set
       value = EXCLUDED.value,
-      encrypt = EXCLUDED.encrypt`, map[string]interface{}{
+      encrypt = EXCLUDED.encrypt`, map[string]any{
 		"DomainId": domainId,
 		"Name":     name,
 		"Value":    val.Value,
