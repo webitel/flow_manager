@@ -111,7 +111,12 @@ type BotResult struct {
 	Response     map[string]any `json:"response"`
 	Scheduling   string         `json:"scheduling"`
 	Content      string         `json:"content"`
-	Tts          *struct {
+	// ParseVariables substitutes ${var} in Content after it is decoded.
+	// Content from the embed app arrives base64-encoded, so the schema-level
+	// substitution never sees the ${...} written inside knowledge-base text.
+	// Opt-in: an unknown ${...} becomes an empty string.
+	ParseVariables bool `json:"parseVariables"`
+	Tts            *struct {
 		Model    string `json:"model"`
 		Text     string `json:"text"`
 		StopTalk bool   `json:"stopTalk"`
@@ -155,6 +160,19 @@ func (r *router) embed(ctx context.Context, scope *Flow, conn model.Connection, 
 	})
 }
 
+// botResultContent decodes base64 content (the embed app stores it that way)
+// and, when parse is set, substitutes the flow variables in the result.
+func botResultContent(raw string, parse func(string) string) string {
+	content := raw
+	if b, err := base64.StdEncoding.DecodeString(raw); err == nil {
+		content = string(b)
+	}
+	if parse != nil {
+		content = parse(content)
+	}
+	return content
+}
+
 func (r *router) botReturnResult(ctx context.Context, scope *Flow, conn model.Connection, args any) (model.Response, *model.AppError) {
 	var argv BotResult
 
@@ -167,10 +185,11 @@ func (r *router) botReturnResult(ctx context.Context, scope *Flow, conn model.Co
 		return model.CallResponseError, err
 	}
 
-	content := argv.Content
-	if contentBytes, err := base64.StdEncoding.DecodeString(argv.Content); err == nil {
-		content = string(contentBytes)
+	var parse func(string) string
+	if argv.ParseVariables {
+		parse = func(text string) string { return conn.ParseText(text) }
 	}
+	content := botResultContent(argv.Content, parse)
 
 	scope.SetCancel()
 	chanResult, ok := argsArr[1].(chan workflow.BotExecuteResponse)
