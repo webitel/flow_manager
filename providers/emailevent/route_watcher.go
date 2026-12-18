@@ -31,6 +31,8 @@ type routeWatcher struct {
 
 	owner string
 	log   *wlog.Logger
+	// claimFailures limits repeated claim failures of the loop.
+	claimFailures repeated
 }
 
 type routeCycle struct {
@@ -67,10 +69,13 @@ func (w *routeWatcher) cycle(ctx context.Context) {
 	start := time.Now()
 	routes, appErr := w.store.ClaimRoutes(ctx, w.owner, w.cfg.RouteWatcherBatch, w.cfg.RouteLease)
 	if appErr != nil {
-		if ctx.Err() == nil {
-			w.log.Error("email route claim failed", wlog.Err(appErr))
+		if ok, suppressed := w.claimFailures.failed(time.Now()); ok && ctx.Err() == nil {
+			w.log.Error("email route claim failed", wlog.Err(appErr), wlog.Int("suppressed", suppressed))
 		}
 		return
+	}
+	if w.claimFailures.recovered() {
+		w.log.Info("email route claim works again")
 	}
 
 	stats := routeCycle{claimed: len(routes)}
