@@ -12,14 +12,27 @@ type ImVoipContact struct {
 	BotFlowId int64
 	// HangupCause is set when the call to this contact must not be originated.
 	HangupCause string
+	// Decline is the reason of the HangupCause (voip.DeclineCode: status message) to log.
+	Decline string
 }
 
 func (c *ImVoipContact) Destination() string {
 	return c.Id + "@" + c.Realm
 }
 
+// ImVoipPeer is the trusted (authenticated) caller identity the voip contact is resolved from ;
+// see voip.ContactRequest.from. Set exactly one field.
+type ImVoipPeer struct {
+	// Id is the IM contact of the [bot] or [webitel] user caller.
+	Id string
+	// SessionId is the SIP authenticated device session (OpenSIPS auth_id) of the IM end-User caller.
+	SessionId string
+}
+
 type ImVoipResolver interface {
-	GetVoipContact(ctx context.Context, domainId int64, id string) (*ImVoipContact, *AppError)
+	// GetVoipContact resolves the contact id with the call policy from the caller ;
+	// from nil - lookup only: the contact is declined (HangupCause is set).
+	GetVoipContact(ctx context.Context, domainId int64, id string, from *ImVoipPeer) (*ImVoipContact, *AppError)
 }
 
 // SipCodeToHangupCause maps the SIP decline status of the voip contact to the FreeSWITCH hangup cause.
