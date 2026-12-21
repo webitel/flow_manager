@@ -19,6 +19,7 @@ type Store interface {
 	CallRouting() CallRoutingStore
 	Endpoint() EndpointStore
 	Email() EmailStore
+	EmailEvent() EmailEventStore
 	Media() MediaStore
 	Calendar() CalendarStore
 	List() ListStore
@@ -73,6 +74,26 @@ type EmailStore interface {
 	SetContact(ctx context.Context, domainId int64, id string, contactIds []int64) *model.AppError
 }
 
+// EmailEventStore is the Inbox of email-service events. Every write to a claimed
+// row is conditional on the lease of owner, so a worker never overwrites another.
+type EmailEventStore interface {
+	// Insert stores a new event or requeues a failed event.
+	Insert(ctx context.Context, e *model.EmailEvent) (bool, *model.AppError)
+	// RecoverExpired returns rows with an expired lease to pending.
+	RecoverExpired(ctx context.Context) (int64, *model.AppError)
+	// Claim leases the next due row to owner; nil when none is due.
+	Claim(ctx context.Context, owner string, lease time.Duration) (*model.EmailEvent, *model.AppError)
+	MarkAccepted(ctx context.Context, owner, eventId string) (model.EmailEventAcceptResult, *model.AppError)
+	// Release records a failed launch and returns the row to pending after delay.
+	Release(ctx context.Context, owner, eventId, reason string, delay time.Duration) (bool, *model.AppError)
+	// MarkFailed records a failed launch and gives up on the row.
+	MarkFailed(ctx context.Context, owner, eventId, reason string) (bool, *model.AppError)
+	// DeleteAcceptedBefore removes up to limit rows accepted more than age ago.
+	DeleteAcceptedBefore(ctx context.Context, age time.Duration, limit int) (int64, *model.AppError)
+	// DeleteFailedBefore removes up to limit failed rows last updated more than age ago.
+	DeleteFailedBefore(ctx context.Context, age time.Duration, limit int) (int64, *model.AppError)
+}
+
 type CallStore interface {
 	Save(call *model.CallActionRinging) *model.AppError
 	SetState(call *model.CallAction) *model.AppError
@@ -108,8 +129,8 @@ type CallStore interface {
 }
 
 type SchemaStore interface {
-	Get(domainId int64, id int) (*model.Schema, *model.AppError)
-	GetUpdatedAt(domainId int64, id int) (int64, *model.AppError)
+	Get(ctx context.Context, domainId int64, id int) (*model.Schema, *model.AppError)
+	GetUpdatedAt(ctx context.Context, domainId int64, id int) (int64, *model.AppError)
 	GetTransferredRouting(domainId int64, schemaId int) (*model.Routing, *model.AppError)
 	GetVariable(domainId int64, name string) (*model.SchemaVariable, *model.AppError)
 	SetVariable(domainId int64, name string, val *model.SchemaVariable) *model.AppError
