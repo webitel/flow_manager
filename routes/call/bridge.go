@@ -189,7 +189,7 @@ func resolveImEndpoint(ctx context.Context, r *Router, call model.Call, e *model
 		return
 	}
 
-	contact, err := resolver.GetVoipContact(ctx, int64(call.DomainId()), id)
+	contact, err := resolver.GetVoipContact(ctx, int64(call.DomainId()), id, imVoipCaller(call))
 	if err != nil {
 		call.Log().Error("resolve im endpoint "+id+": "+err.Error(), wlog.Err(err))
 		e.HangupCause = "DESTINATION_OUT_OF_ORDER"

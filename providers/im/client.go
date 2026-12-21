@@ -9,6 +9,7 @@ import (
 
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/credentials"
+	"google.golang.org/protobuf/encoding/protojson"
 
 	"github.com/webitel/engine/pkg/wbt"
 	"github.com/webitel/wlog"
@@ -169,16 +170,21 @@ func (cm *Client) BatchReportFlowLost(ctx context.Context, batch []*model.Report
 
 // GetVoipContact resolves the IM contact to the SIP AOR to route a call to.
 // Returns nil when the contact was not found.
-func (cm *Client) GetVoipContact(ctx context.Context, domainId int64, id string) (*v.Contact, error) {
+// from is the caller identity ; nil - lookup only (the contact is declined).
+func (cm *Client) GetVoipContact(ctx context.Context, domainId int64, id string, from *model.ImVoipPeer) (*v.Contact, error) {
 	if cm.voipService == nil {
 		return nil, fmt.Errorf("im voip service is not started")
 	}
-// todo push internal && user_id
-	res, err := cm.voipService.Api.GetContact(ctx, &v.ContactRequest{
+
+	r := &v.ContactRequest{
 		Size: 1,
 		Dc:   domainId,
 		Id:   []string{id},
-	})
+		From: voipInputPeer(from),
+	}
+	cm.log.Debug("get voip contact request: " + protojson.Format(r))
+
+	res, err := cm.voipService.Api.GetContact(ctx, r)
 	if err != nil {
 		return nil, err
 	}
@@ -188,6 +194,19 @@ func (cm *Client) GetVoipContact(ctx context.Context, domainId int64, id string)
 	}
 
 	return res.GetData()[0], nil
+}
+
+func voipInputPeer(from *model.ImVoipPeer) *v.InputPeer {
+	switch {
+	case from == nil:
+		return nil
+	case from.SessionId != "":
+		return &v.InputPeer{Kind: &v.InputPeer_SessionId{SessionId: from.SessionId}}
+	case from.Id != "":
+		return &v.InputPeer{Kind: &v.InputPeer_Id{Id: from.Id}}
+	default:
+		return nil
+	}
 }
 
 func (cm *Client) Stop() {
