@@ -286,7 +286,6 @@ func injectJsSysObject(conn model.Connection, vm *otto.Otto, flow *Flow) *otto.O
 
 		if call.Argument(0).String() == "" {
 			result, _ = otto.ToValue(date.Format("2006-01-02 15:04:05"))
-			fmt.Println(result)
 			return
 		}
 

@@ -26,7 +26,6 @@ import (
 	"log"
 	"net"
 	"net/url"
-	"sort"
 	"strconv"
 	"strings"
 	"sync/atomic"
@@ -95,7 +94,6 @@ type HandleFunc func(*Connection)
 //
 //	func handler(c *eventsocket.Connection) {
 //		ev, err := c.Send("connect") // must always start with this
-//		ev.PrettyPrint()             // print event to the console
 //		...
 //		c.Send("myevents")
 //		for {
@@ -139,7 +137,6 @@ func Listen(srv net.Listener, fn HandleFunc) error {
 //	ev, _ := c.Send("events plain ALL") // or events json ALL
 //	for {
 //		ev, _ = c.ReadEvent()
-//		ev.PrettyPrint()
 //		...
 //	}
 func Dial(addr, passwd string) (*Connection, error) {
@@ -571,19 +568,4 @@ func (r *Event) GetInt(key string) (int, error) {
 		return 0, err
 	}
 	return n, nil
-}
-
-// PrettyPrint prints Event headers and body to the standard output.
-func (r *Event) PrettyPrint() {
-	var keys []string
-	for k := range r.Header {
-		keys = append(keys, k)
-	}
-	sort.Strings(keys)
-	for _, k := range keys {
-		fmt.Printf("%s: %#v\n", k, r.Header[k])
-	}
-	if r.Body != "" {
-		fmt.Printf("BODY: %#v\n", r.Body)
-	}
 }
