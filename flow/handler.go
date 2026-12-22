@@ -3,7 +3,10 @@ package flow
 import (
 	"context"
 	"fmt"
+	"maps"
+	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/webitel/flow_manager/model"
 	"github.com/webitel/wlog"
@@ -24,6 +27,23 @@ func Do(f func(result *model.Result)) model.ResultChannel {
 		close(storeChannel)
 	}()
 	return storeChannel
+}
+
+// logArgs returns the arguments of req to log: for js the length of the script replaces its text.
+func logArgs(req *ApplicationRequest) any {
+	args, ok := req.Args().(map[string]any)
+	if !ok || req.Id() != "js" {
+		return req.Args()
+	}
+
+	args = maps.Clone(args)
+	for k, v := range args {
+		if script, ok := v.(string); ok && strings.EqualFold(k, "data") {
+			args[k] = fmt.Sprintf("str(%d)", utf8.RuneCountInString(script))
+		}
+	}
+
+	return args
 }
 
 func Route(ctx context.Context, i *Flow, handler Handler) {
@@ -72,13 +92,13 @@ func Route(ctx context.Context, i *Flow, handler Handler) {
 			if res.Err != nil {
 				i.log.Warn("application "+req.Id()+", error: "+res.Err.Error(),
 					wlog.String("method", req.Id()),
-					wlog.Any("args", req.Args()),
+					wlog.Any("args", logArgs(req)),
 					wlog.Duration("duration", time.Since(s)),
 				)
 			} else {
 				i.log.Debug("application "+req.Id()+", success: "+res.Res.String(),
 					wlog.String("method", req.Id()),
-					wlog.Any("args", req.Args()),
+					wlog.Any("args", logArgs(req)),
 					wlog.Duration("duration", time.Since(s)),
 				)
 			}

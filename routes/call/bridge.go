@@ -11,7 +11,6 @@ import (
 	"github.com/lib/pq"
 	"github.com/webitel/flow_manager/flow"
 	"github.com/webitel/flow_manager/model"
-	"github.com/webitel/wlog"
 )
 
 type EndpointVariableArgs struct {
@@ -163,7 +162,7 @@ func getRemoteEndpoints(r *Router, call model.Call, endpoints model.Applications
 			//e.Destination = model.NewString(fmt.Sprintf("%s@%s", *e.Destination, call.DomainName()))
 			//}
 		default:
-			wlog.Warn(fmt.Sprintf("call %s skip bridge endpoint %v - unknown type ", call.Id(), e))
+			call.Log().Warn(fmt.Sprintf("call %s skip bridge endpoint %v - unknown type ", call.Id(), e))
 		}
 	}
 

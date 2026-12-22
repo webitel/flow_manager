@@ -42,7 +42,8 @@ require (
 	github.com/webitel/webitel-go-kit/infra/health v0.3.0
 	github.com/webitel/webitel-go-kit/infra/httpproxy v0.0.0-20260707115612-427dabf84692
 	github.com/webitel/webitel-go-kit/infra/otel v0.6.0
-	github.com/webitel/wlog v0.0.0-20260929140055-f81a38037840
+	github.com/webitel/webitel-go-kit/pkg/logging v0.3.0
+	github.com/webitel/wlog v0.0.0-20261222181624-3f8ba866b078
 	go.opentelemetry.io/otel v1.47.0
 	go.opentelemetry.io/otel/sdk v1.47.0
 	golang.org/x/oauth2 v0.37.0
@@ -103,7 +104,6 @@ require (
 	github.com/webitel/crypto/cryptobox v0.3.0 // indirect
 	github.com/webitel/crypto/encoding/jsonc v0.1.0 // indirect
 	github.com/webitel/crypto/env v0.2.0 // indirect
-	github.com/webitel/webitel-go-kit/pkg/logging v0.1.0 // indirect
 	github.com/ziutek/mymysql v1.5.4 // indirect
 	go.opentelemetry.io/auto/sdk v1.2.1 // indirect
 	go.opentelemetry.io/contrib/bridges/otelslog v0.21.0 // indirect

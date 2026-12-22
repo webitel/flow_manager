@@ -128,7 +128,7 @@ func (r *Router) MenuWithReceive(ctx context.Context, scope *flow.Flow, conv Dia
 	}
 
 	if _, err := conv.Set(ctx, model.Variables{req.Set: strings.Join(events, " ")}); err != nil {
-		wlog.Error("setting received message as variable", wlog.String("conversation_id", conv.Id()), wlog.Err(err))
+		conv.Log().Error("setting received message as variable", wlog.String("conversation_id", conv.Id()), wlog.Err(err))
 	}
 
 	clickedButtonID := events[0]

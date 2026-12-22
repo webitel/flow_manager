@@ -4,8 +4,6 @@ import (
 	"context"
 	"strconv"
 
-	"github.com/webitel/wlog"
-
 	"github.com/webitel/flow_manager/flow"
 	"github.com/webitel/flow_manager/model"
 )
@@ -56,7 +54,7 @@ func (r *Router) resumeAttempt(ctx context.Context, scope *flow.Flow, conn Conne
 
 	err2 := r.fm.ResumeAttempt(ctx, int64(argv.Id), conn.DomainId())
 	if err2 != nil {
-		wlog.Error(err2.Error())
+		conn.Log().Error(err2.Error())
 	}
 
 	return model.CallResponseOK, nil

@@ -7,7 +7,6 @@ import (
 	"github.com/webitel/flow_manager/flow"
 	"github.com/webitel/flow_manager/gen/cc"
 	"github.com/webitel/flow_manager/model"
-	"github.com/webitel/wlog"
 )
 
 type JoinAgentArgs struct {
@@ -119,7 +118,7 @@ func (r *Router) joinAgent(ctx context.Context, scope *flow.Flow, call model.Cal
 		if err == io.EOF {
 			break
 		} else if err != nil {
-			wlog.Error(err.Error())
+			call.Log().Error(err.Error())
 			return model.CallResponseError, nil
 		}
 
