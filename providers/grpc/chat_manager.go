@@ -313,6 +313,14 @@ func (cm *ChatManager) flushPendingCloses() {
 	cm.pendingMx.Unlock()
 
 	for id, p := range pending {
+		cm.pendingMx.Lock()
+		_, ok := cm.pending[id]
+		cm.pendingMx.Unlock()
+
+		if !ok {
+			continue // chat has started the conversation again
+		}
+
 		ctx, cancel := context.WithTimeout(context.Background(), chatCloseTimeout)
 		err := cm.closeConversation(ctx, id, p.cause, nil)
 		retry := err != nil && closeRetryable(ctx, err)
