@@ -33,8 +33,8 @@ func NewRouter(fm *app.FlowManager) Router {
 	return router
 }
 
-func (r *router) GlobalVariable(domainId int64, name string) string {
-	return r.fm.SchemaVariable(context.TODO(), domainId, name)
+func (r *router) GlobalVariable(conn model.Connection, name string) string {
+	return r.fm.SchemaVariable(context.TODO(), conn, name)
 }
 
 func (r *router) Handlers() ApplicationHandlers {

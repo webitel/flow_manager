@@ -9,5 +9,5 @@ type ApplicationRequest interface {
 
 type Router interface {
 	Handle(conn Connection) *AppError
-	GlobalVariable(domainId int64, name string) string
+	GlobalVariable(conn Connection, name string) string
 }
