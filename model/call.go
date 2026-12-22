@@ -535,7 +535,6 @@ type Call interface {
 	SetDomainName(name string)
 	SetSchemaId(id int) *AppError
 	DomainName() string
-	Dump()
 	IVRQueueId() *int
 	TransferSchemaId() *int
 	TransferQueueId() int

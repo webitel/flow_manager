@@ -2,7 +2,6 @@ package flow
 
 import (
 	"context"
-	"fmt"
 	"strconv"
 	"strings"
 
@@ -62,8 +61,6 @@ func (r *router) printFile(ctx context.Context, scope *Flow, conn model.Connecti
 	if err != nil {
 		return nil, err
 	}
-
-	fmt.Println(argv)
 
 	return ResponseOK, nil
 }

@@ -219,10 +219,6 @@ func (c *Connection) DialPlan() string {
 	return c.dialPlan
 }
 
-func (c *Connection) Dump() {
-	c.lastEvent.PrettyPrint()
-}
-
 func (c *Connection) IsOriginateRequest() bool {
 	return c.originateRequest
 }
@@ -261,7 +257,6 @@ func (c *Connection) setCallInfo(dump *eventsocket.Event) {
 		c.initDestination(dump)
 	}
 	c.initDestination(dump)
-	// dump.PrettyPrint()
 
 	c.from = &model.CallEndpoint{}
 
@@ -353,12 +348,6 @@ func (c *Connection) InboundGatewayId() int {
 
 func (c *Connection) Direction() model.CallDirection {
 	return c.direction
-}
-
-func (c *Connection) PrintLastEvent() {
-	if c.lastEvent != nil {
-		c.lastEvent.PrettyPrint()
-	}
 }
 
 func (c *Connection) Close() *model.AppError {
