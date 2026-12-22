@@ -67,6 +67,8 @@ func (s *chatApi) Start(ctx context.Context, req *workflow.StartRequest) (*workf
 		return nil, err
 	}
 
+	s.chatManager.cancelPendingClose(req.GetConversationId())
+
 	conv := NewConversation(client, req.ConversationId, req.DomainId, req.ProfileId, req.SchemaId, req.UserId)
 	conv.chat = s
 
