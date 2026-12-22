@@ -71,6 +71,29 @@ func (cc *ChatClientConnection) Ready() bool {
 	return false
 }
 
+// connected reports whether the node is actually reachable: an idle connection is dialed and awaited.
+func (cc *ChatClientConnection) connected(ctx context.Context, wait time.Duration) bool {
+	ctx, cancel := context.WithTimeout(ctx, wait)
+	defer cancel()
+
+	for {
+		state := cc.client.GetState()
+		switch state {
+		case connectivity.Ready:
+			return true
+		case connectivity.Shutdown, connectivity.TransientFailure:
+			return false
+		case connectivity.Idle:
+			cc.client.Connect()
+		case connectivity.Connecting:
+		}
+
+		if !cc.client.WaitForStateChange(ctx, state) {
+			return false
+		}
+	}
+}
+
 func (cc *ChatClientConnection) Close() error {
 	return cc.client.Close()
 }
