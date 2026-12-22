@@ -10,11 +10,15 @@ import (
 	"net/http"
 	"regexp"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/webitel/wlog"
 
 	"github.com/webitel/flow_manager/model"
 )
+
+// minHiddenResult is the length from which a result made of a hidden value is hidden too.
+const minHiddenResult = 8
 
 type StringArgs struct {
 	SetVar string        `json:"setVar"`
@@ -99,6 +103,10 @@ func (r *router) stringApp(ctx context.Context, scope *Flow, c model.Connection,
 		}
 
 		value = v.String()
+	}
+
+	if utf8.RuneCountInString(value) >= minHiddenResult && c.Log().Hides(argv.Data) {
+		model.Hide(c, argv.SetVar, value)
 	}
 
 	return c.Set(context.Background(), map[string]interface{}{

@@ -108,7 +108,7 @@ func parseExpression(expression string) string {
 func injectJsSysObject(conn model.Connection, vm *otto.Otto, flow *Flow) *otto.Object {
 	sys, _ := vm.Object("sys = {}")
 	sys.Set("getGlobalVariable", func(call otto.FunctionCall) otto.Value {
-		val := flow.router.GlobalVariable(conn.DomainId(), call.Argument(0).String())
+		val := flow.router.GlobalVariable(conn, call.Argument(0).String())
 		res, err := vm.ToValue(val)
 		if err != nil {
 			return otto.Value{}

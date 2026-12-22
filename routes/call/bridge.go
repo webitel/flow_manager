@@ -11,6 +11,7 @@ import (
 	"github.com/lib/pq"
 	"github.com/webitel/flow_manager/flow"
 	"github.com/webitel/flow_manager/model"
+	"github.com/webitel/webitel-go-kit/pkg/logging/redact"
 	"github.com/webitel/wlog"
 )
 
@@ -87,6 +88,9 @@ func (r *Router) bridge(ctx context.Context, scope *flow.Flow, call model.Call, 
 	if glob, ok := props["parameters"].(map[string]interface{}); ok && len(glob) > 0 {
 		for k, v := range glob {
 			vars[k] = fmt.Sprintf("%v", v)
+			if redact.IsSecretName(k) {
+				model.Hide(call, k, call.ParseText(vars[k])) // FreeSWITCH expands the variables itself
+			}
 		}
 	}
 
@@ -169,6 +173,8 @@ func getRemoteEndpoints(ctx context.Context, r *Router, call model.Call, endpoin
 		default:
 			call.Log().Warn(fmt.Sprintf("call %s skip bridge endpoint %v - unknown type ", call.Id(), e))
 		}
+
+		hideSecrets(call, e.Variables)
 	}
 
 	return endp, nil
@@ -267,4 +273,14 @@ func getVars(src model.ApplicationObject, res pq.StringArray) pq.StringArray {
 	}
 
 	return res
+}
+
+// hideSecrets hides the values of variables, a list of name=value, with secret names in the logs of call.
+func hideSecrets(call model.Call, variables []string) {
+	for _, v := range variables {
+		name, value, _ := strings.Cut(v, "=")
+		if name = strings.Trim(name, "'"); redact.IsSecretName(name) {
+			model.Hide(call, name, strings.Trim(value, "'"))
+		}
+	}
 }
