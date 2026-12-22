@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"strings"
 	"time"
 
 	"github.com/webitel/wlog"
@@ -77,7 +78,16 @@ func (r *router) Js(ctx context.Context, scope *Flow, conn model.Connection, arg
 	}
 
 	if result.err != nil {
-		return nil, model.NewAppError("Flow.Js", "flow.js.runtime_err", nil, result.err.Error()+" js: "+argv.Data, http.StatusBadRequest)
+		reason := result.err.Error()
+
+		var jsErr *otto.Error
+		if errors.As(result.err, &jsErr) {
+			// String is Error followed by the stack trace, one position per line.
+			trace := strings.TrimPrefix(jsErr.String(), reason)
+			reason += " " + strings.Join(strings.Fields(trace), " ")
+		}
+
+		return nil, model.NewAppError("Flow.Js", "flow.js.runtime_err", nil, reason, http.StatusBadRequest)
 	}
 
 	return conn.Set(ctx, model.Variables{
