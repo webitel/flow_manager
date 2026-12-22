@@ -354,15 +354,15 @@ func parseFlowArray(i *Flow, root *Node, apps model.Applications) {
 			root.Add(req)
 		case "function":
 			if err := i.addFunction(req.args); err != nil {
-				wlog.Warn(err.Error())
+				i.log.Warn(err.Error())
 			}
 		case "trigger":
 			if err := i.addTrigger(req.args); err != nil {
-				wlog.Warn(err.Error())
+				i.log.Warn(err.Error())
 			}
 		case "switch":
 			if req.args, err = newSwitchArgs(i, root, req.args); err != nil {
-				wlog.Warn(err.Error())
+				i.log.Warn(err.Error())
 			} else {
 				req.setParentNode(root)
 				root.Add(req)
@@ -381,7 +381,7 @@ func parseFlowArray(i *Flow, root *Node, apps model.Applications) {
 				root.Add(req)
 				i.trySetTag(req.Tag, root, req.idx)
 			} else {
-				wlog.Warn(fmt.Sprintf("bad application structure %v", v))
+				i.log.Warn(fmt.Sprintf("bad application structure %v", v))
 			}
 		}
 	}

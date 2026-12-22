@@ -69,11 +69,11 @@ func (r *router) conditionHandler(ctx context.Context, scope *Flow, conn model.C
 		if boolVal, err := value.ToBoolean(); err == nil && boolVal == true {
 			req.then_.setFirst()
 			req.flow.SetRoot(req.then_)
-			wlog.Debug(fmt.Sprintf("condition (%s) is true", req.expression))
+			scope.log.Debug(fmt.Sprintf("condition (%s) is true", req.expression))
 		} else {
 			req.else_.setFirst()
 			req.flow.SetRoot(req.else_)
-			wlog.Debug(fmt.Sprintf("condition (%s) is false", req.expression))
+			scope.log.Debug(fmt.Sprintf("condition (%s) is false", req.expression))
 		}
 	} else {
 		return nil, model.NewAppError("Flow.ConditionHandler", "flow.condition_if.vm_err", nil, err.Error(), http.StatusBadRequest)
@@ -265,7 +265,7 @@ func injectJsSysObject(conn model.Connection, vm *otto.Otto, flow *Flow) *otto.O
 		for _, v := range times {
 			tmp = strings.Split(v, "-")
 			if len(tmp) != 2 {
-				wlog.Warn(fmt.Sprintf("skip parse: %v", v))
+				flow.log.Warn(fmt.Sprintf("skip parse: %v", v))
 				continue
 			}
 			if current >= parseTime(tmp[0]) && current <= parseTime(tmp[1]) {
@@ -295,7 +295,7 @@ func injectJsSysObject(conn model.Connection, vm *otto.Otto, flow *Flow) *otto.O
 		for _, v := range times {
 			tmp = strings.Split(v, "~")
 			if len(tmp) != 2 {
-				wlog.Warn(fmt.Sprintf("skip parse: %v", v))
+				flow.log.Warn(fmt.Sprintf("skip parse: %v", v))
 				continue
 			}
 			strings.Trim(tmp[0], tmp[0])
@@ -303,13 +303,13 @@ func injectJsSysObject(conn model.Connection, vm *otto.Otto, flow *Flow) *otto.O
 
 			t1, err = stringDateTimeToNano(tmp[0], flow.timezone)
 			if err != nil {
-				wlog.Error(fmt.Sprintf("call %s parse date: %s", conn.Id(), err.Error()))
+				flow.log.Error(fmt.Sprintf("call %s parse date: %s", conn.Id(), err.Error()))
 				continue
 			}
 
 			t2, err = stringDateTimeToNano(tmp[1], flow.timezone)
 			if err != nil {
-				wlog.Error(fmt.Sprintf("call %s parse date: %s", conn.Id(), err.Error()))
+				flow.log.Error(fmt.Sprintf("call %s parse date: %s", conn.Id(), err.Error()))
 				continue
 			}
 

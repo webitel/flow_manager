@@ -4,7 +4,6 @@ import (
 	"context"
 	"fmt"
 	"github.com/webitel/flow_manager/model"
-	"github.com/webitel/wlog"
 	"net/http"
 )
 
@@ -60,11 +59,11 @@ func (r *router) switchHandler(ctx context.Context, scope *Flow, conn model.Conn
 	if newNode, ok = req.Cases[conn.ParseText(req.Variable)]; ok {
 		newNode.setFirst()
 		req.Flow.SetRoot(newNode)
-		wlog.Debug(fmt.Sprintf("[%s] set switch case: %s", conn.Id(), req.Variable))
+		scope.log.Debug(fmt.Sprintf("[%s] set switch case: %s", conn.Id(), req.Variable))
 	} else if newNode, ok = req.Cases["default"]; ok {
 		newNode.setFirst()
 		req.Flow.SetRoot(newNode)
-		wlog.Debug(fmt.Sprintf("call %s set switch default case %s", conn.Id(), req.Variable))
+		scope.log.Debug(fmt.Sprintf("call %s set switch default case %s", conn.Id(), req.Variable))
 	}
 
 	return ResponseOK, nil
