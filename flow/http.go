@@ -357,7 +357,7 @@ func (r *router) parseMapValue(c model.Connection, v any) (str string) {
 	str = model.InterfaceToString(v)
 	if strings.HasSuffix(str, "}") {
 		if strings.HasPrefix(str, "$${") {
-			str = r.GlobalVariable(c.DomainId(), str[3:len(str)-1])
+			str = r.GlobalVariable(c, str[3:len(str)-1])
 		} else if strings.HasPrefix(str, "${") {
 			str, _ = c.Get(str[2 : len(str)-1])
 		}

@@ -30,8 +30,8 @@ func Init(fm *app.FlowManager, fr flow.Router) {
 	fm.ChannelRouter = router
 }
 
-func (r *Router) GlobalVariable(domainId int64, name string) string {
-	return r.fm.SchemaVariable(context.TODO(), domainId, name)
+func (r *Router) GlobalVariable(conn model.Connection, name string) string {
+	return r.fm.SchemaVariable(context.TODO(), conn, name)
 }
 
 func (r *Router) Request(ctx context.Context, scope *flow.Flow, req model.ApplicationRequest) <-chan model.Result {

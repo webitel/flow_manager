@@ -34,7 +34,7 @@ func (f *Flow) initVm() {
 			// error
 			return otto.Value{}
 		}
-		v := f.router.GlobalVariable(f.Connection.DomainId(), call.Argument(0).String())
+		v := f.router.GlobalVariable(f.Connection, call.Argument(0).String())
 		res, err := f.vm.ToValue(v)
 		if err != nil {
 			return otto.Value{}
