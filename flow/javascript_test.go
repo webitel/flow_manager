@@ -54,6 +54,7 @@ func TestJsErrorOmitsSource(t *testing.T) {
 					t.Errorf("Js() error = %q; want it to contain %q", err.Error(), want)
 				}
 			}
+
 			if strings.Contains(err.Error(), token) {
 				t.Errorf("Js() error = %q; want no script source", err.Error())
 			}
