@@ -20,11 +20,14 @@ import (
 	"github.com/tidwall/gjson"
 	"gopkg.in/xmlpath.v2"
 
+	"github.com/webitel/webitel-go-kit/pkg/logging/redact"
 	"github.com/webitel/wlog"
 
 	"github.com/webitel/flow_manager/app"
 	"github.com/webitel/flow_manager/model"
 )
+
+const maxLoggedBody = 500 // characters
 
 var rePathVars = regexp.MustCompile(`\$\{([^}]+)\}`)
 
@@ -117,7 +120,7 @@ func (r *router) httpRequest(ctx context.Context, scope *Flow, conn model.Connec
 
 	var exp map[string]any
 	if exp, ok = props["exportVariables"].(map[string]any); ok {
-		return parseHttpResponse(conn, str, res.Body, exp)
+		return parseHttpResponse(conn, res.StatusCode, str, res.Body, exp)
 	}
 
 	return model.CallResponseOK, nil
@@ -272,7 +275,7 @@ func (r *router) buildRequest(c model.Connection, scope *Flow, props map[string]
 	return req, nil
 }
 
-func parseHttpResponse(c model.Connection, contentType string, response io.ReadCloser, exportVariables map[string]any) (model.Response, *model.AppError) {
+func parseHttpResponse(c model.Connection, status int, contentType string, response io.ReadCloser, exportVariables map[string]any) (model.Response, *model.AppError) {
 	var err error
 	var body []byte
 
@@ -337,7 +340,12 @@ func parseHttpResponse(c model.Connection, contentType string, response io.ReadC
 			return model.CallResponseError, model.NewAppError("Flow.HttpRequest", "flow.app.http_request.parse.err", nil, err.Error(), http.StatusBadRequest)
 		}
 
-		c.Log().Error(string(body))
+		text := []rune(redact.String(string(body)))
+		c.Log().Error("unsupported response content type",
+			wlog.Int("status", status),
+			wlog.String("content_type", contentType),
+			wlog.String("body", string(text[:min(len(text), maxLoggedBody)])),
+		)
 		return model.CallResponseError, model.NewAppError("Flow.HttpRequest", "flow.app.http_request.parse.err",
 			nil, "no support parse content-type "+contentType, http.StatusBadRequest)
 	}

@@ -11,7 +11,6 @@ import (
 	"github.com/webitel/flow_manager/app"
 	"github.com/webitel/flow_manager/flow"
 	"github.com/webitel/flow_manager/model"
-	"github.com/webitel/wlog"
 )
 
 type Router struct {
@@ -72,7 +71,7 @@ func (r *Router) handle(conn model.Connection) {
 
 	s, err := r.fm.GetSchemaById(conn.DomainId(), gr.SchemaId())
 	if err != nil {
-		wlog.Error(fmt.Sprintf("connection %s, error: %s", conn.Id(), err.Error()))
+		conn.Log().Error(fmt.Sprintf("connection %s, error: %s", conn.Id(), err.Error()))
 		conn.Close()
 		return
 	}
