@@ -117,7 +117,6 @@ func (r *Router) bridge(ctx context.Context, scope *flow.Flow, call model.Call, 
 		call.Log().Debug("detect sip redirect to " + call.GetVariable("variable_sip_redirect_dialstring") + ", break this route")
 		scope.SetCancel()
 	}
-	//call.Dump()
 
 	return model.CallResponseOK, nil
 }
