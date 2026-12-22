@@ -63,7 +63,7 @@ func (r *router) stringApp(ctx context.Context, scope *Flow, c model.Connection,
 		value = sha512Fn(argv.Data)
 		break
 	case "gomatch":
-		value = match(argv.Data, GetTopStringArg(argv.Args))
+		value = match(c.Log(), argv.Data, GetTopStringArg(argv.Args))
 		break
 	default:
 		vm := scope.GetVm()
@@ -143,10 +143,10 @@ func sha512Fn(data string) string {
 	return fmt.Sprintf("%x", sha512.Sum512([]byte(data)))
 }
 
-func match(s string, expr string) string {
+func match(log *wlog.Logger, s, expr string) string {
 	r, err := regexp.Compile(expr)
 	if err != nil {
-		wlog.Error(fmt.Sprintf("expression %s, error: %s", expr, err.Error()))
+		log.Error(fmt.Sprintf("expression %s, error: %s", expr, err.Error()))
 		return ""
 	}
 

@@ -167,7 +167,7 @@ func getRemoteEndpoints(ctx context.Context, r *Router, call model.Call, endpoin
 			//e.Destination = model.NewString(fmt.Sprintf("%s@%s", *e.Destination, call.DomainName()))
 			//}
 		default:
-			wlog.Warn(fmt.Sprintf("call %s skip bridge endpoint %v - unknown type ", call.Id(), e))
+			call.Log().Warn(fmt.Sprintf("call %s skip bridge endpoint %v - unknown type ", call.Id(), e))
 		}
 	}
 

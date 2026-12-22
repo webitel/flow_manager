@@ -5,7 +5,6 @@ import (
 	dbsql "database/sql"
 	"errors"
 	"fmt"
-	sqltrace "log"
 	"os"
 	"time"
 
@@ -19,6 +18,7 @@ import (
 	"sync/atomic"
 
 	"github.com/webitel/flow_manager/model"
+	"github.com/webitel/webitel-go-kit/pkg/logging/redact"
 	"github.com/webitel/wlog"
 )
 
@@ -155,10 +155,22 @@ func setupConnection(con_type string, dataSource string, settings *model.SqlSett
 	}
 
 	if settings.Trace {
-		dbmap.TraceOn("[SQL]", sqltrace.New(os.Stdout, "", sqltrace.LstdFlags))
+		dbmap.TraceOn("", &sqlLogger{log: wlog.GlobalLogger().With(wlog.Namespace("sql"))})
 	}
 
 	return dbmap
+}
+
+type sqlLogger struct {
+	log *wlog.Logger
+}
+
+func (l *sqlLogger) Printf(_ string, v ...any) {
+	l.log.Debug("sql query",
+		wlog.String("query", fmt.Sprint(v[1])),
+		wlog.String("parameters", redact.ArgsText(fmt.Sprint(v[2]))),
+		wlog.Any("duration", v[3]),
+	)
 }
 
 func (s *SqlSupplier) initConnection() {

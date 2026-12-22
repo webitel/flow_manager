@@ -6,8 +6,6 @@ import (
 	"maps"
 	"net/http"
 
-	"github.com/webitel/wlog"
-
 	"github.com/webitel/flow_manager/app"
 	"github.com/webitel/flow_manager/flow"
 	"github.com/webitel/flow_manager/model"
@@ -80,7 +78,7 @@ func (r *Router) handle(conn model.Connection) {
 	c := conn.(Connection)
 	s, err := r.fm.GetSchemaById(conn.DomainId(), c.SchemaId())
 	if err != nil {
-		wlog.Error(fmt.Sprintf("connection %s, error: %s", conn.Id(), err.Error()))
+		conn.Log().Error(fmt.Sprintf("connection %s, error: %s", conn.Id(), err.Error()))
 		conn.Close()
 		return
 	}
