@@ -11,6 +11,7 @@ import (
 
 type recordCall struct {
 	model.Call
+
 	name string
 }
 
