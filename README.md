@@ -10,7 +10,7 @@ The event contract, the RabbitMQ topology and the rollout order are described in
 variables and applications are described in [docs/email-flow.md](docs/email-flow.md).
 
 Apply the `call_center` migrations `26.dev/email_service_inbox.sql`,
-`26.dev/email_last_bridged_indexes.sql` and `26.dev/email_route.sql`, and deploy
+`26.dev/email_service_inbox_accepted_by.sql`, `26.dev/email_last_bridged_indexes.sql` and `26.dev/email_route.sql`, and deploy
 the matching `call_center` on every node, before updating `flow_manager`: an
 older `call_center` rejects a `joinQueue` priority above 100, may ignore its
 routing arguments and returns no fallback queue, so a reopened Thread stays
