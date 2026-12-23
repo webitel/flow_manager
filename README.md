@@ -9,8 +9,8 @@ The event contract, the RabbitMQ topology and the rollout order are described in
 `docs/events.md` of email-service (the `webitel-emails` repository). Flow
 variables and applications are described in [docs/email-flow.md](docs/email-flow.md).
 
-Apply the `call_center` migration `26.dev/email_service_inbox.sql` before
-updating `flow_manager`.
+Apply the `call_center` migrations `26.dev/email_service_inbox.sql` and
+`26.dev/email_service_inbox_accepted_by.sql` before updating `flow_manager`.
 
 ### Configuration
 
