@@ -12,7 +12,12 @@ import (
 type UnSetArg []string
 
 func (r *Router) setAll(ctx context.Context, scope *flow.Flow, call model.Call, args interface{}) (model.Response, *model.AppError) {
-	if vars, ok := args.(map[string]interface{}); ok {
+	if _, ok := args.(map[string]any); ok {
+		var vars model.Variables
+		if err := r.Decode(scope, args, &vars); err != nil {
+			return nil, err
+		}
+
 		return call.SetAll(ctx, vars)
 	}
 
@@ -20,7 +25,12 @@ func (r *Router) setAll(ctx context.Context, scope *flow.Flow, call model.Call, 
 }
 
 func (r *Router) setNoLocal(ctx context.Context, scope *flow.Flow, call model.Call, args interface{}) (model.Response, *model.AppError) {
-	if vars, ok := args.(map[string]interface{}); ok {
+	if _, ok := args.(map[string]any); ok {
+		var vars model.Variables
+		if err := r.Decode(scope, args, &vars); err != nil {
+			return nil, err
+		}
+
 		return call.SetNoLocal(ctx, vars)
 	}
 

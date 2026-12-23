@@ -42,16 +42,16 @@ func variableValue(v any) string {
 }
 
 // multisetArg returns the argument of the multiset application for vars.
-func multisetArg(pref string, vars model.Variables) string {
+func multisetArg(pref string, vars model.Variables) template {
 	var b strings.Builder
 
 	b.WriteString("^^")
 
 	for k, v := range vars {
-		fmt.Fprintf(&b, `~'%s'=%s`, model.CleanVariable(pref+k), model.EscapeMultiset(variableValue(v)))
+		fmt.Fprintf(&b, `~'%s'=%s`, model.EscapeMultiset(model.CleanVariable(pref+k)), model.EscapeMultiset(variableValue(v)))
 	}
 
-	return b.String()
+	return template(b.String())
 }
 
 // FIXME ...

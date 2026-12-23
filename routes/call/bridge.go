@@ -57,6 +57,14 @@ func (r *Router) bridge(ctx context.Context, scope *flow.Flow, call model.Call, 
 	}
 
 	codecs, _ := getArrayStringFromMap("codecs", props)
+	for i := range codecs {
+		codecs[i] = call.ParseText(codecs[i])
+	}
+
+	vars, err := r.bridgeVariables(scope, call, props)
+	if err != nil {
+		return model.CallResponseError, err
+	}
 
 	var e []*model.Endpoint
 	e, err = getRemoteEndpoints(ctx, r, call, endpoints)
@@ -77,21 +85,6 @@ func (r *Router) bridge(ctx context.Context, scope *flow.Flow, call model.Call, 
 				}
 			}
 		}()
-	}
-
-	var vars = make(map[string]string)
-	vars[model.CallVariableSchemaIds] = strconv.Itoa(scope.SchemaId())
-	if sendOnAnswer, ok := props["sendOnAnswer"].(string); ok {
-		vars["execute_on_answer"] = "send_dtmf " + strings.Replace(sendOnAnswer, "'", "", -1)
-	}
-
-	if glob, ok := props["parameters"].(map[string]interface{}); ok && len(glob) > 0 {
-		for k, v := range glob {
-			vars[k] = fmt.Sprintf("%v", v)
-			if redact.IsSecretName(k) {
-				model.Hide(call, k, call.ParseText(vars[k])) // FreeSWITCH expands the variables itself
-			}
-		}
 	}
 
 	pickup := getStringValueFromMap("pickup", props, "")
@@ -123,6 +116,35 @@ func (r *Router) bridge(ctx context.Context, scope *flow.Flow, call model.Call, 
 	}
 
 	return model.CallResponseOK, nil
+}
+
+// bridgeVariables returns the variables for all endpoints of a bridge.
+func (r *Router) bridgeVariables(scope *flow.Flow, call model.Call, props map[string]any) (map[string]string, *model.AppError) {
+	vars := map[string]string{
+		model.CallVariableSchemaIds: strconv.Itoa(scope.SchemaId()),
+	}
+
+	if sendOnAnswer, ok := props["sendOnAnswer"].(string); ok {
+		vars["execute_on_answer"] = "send_dtmf " + strings.ReplaceAll(call.ParseText(sendOnAnswer), "'", "")
+	}
+
+	if _, ok := props["parameters"].(map[string]any); !ok {
+		return vars, nil
+	}
+
+	var parameters model.Variables
+	if err := r.Decode(scope, props["parameters"], &parameters); err != nil {
+		return nil, err
+	}
+
+	for k, v := range parameters {
+		vars[k] = fmt.Sprintf("%v", v)
+		if redact.IsSecretName(k) {
+			model.Hide(call, k, vars[k])
+		}
+	}
+
+	return vars, nil
 }
 
 func getRemoteEndpoints(ctx context.Context, r *Router, call model.Call, endpoints model.Applications) ([]*model.Endpoint, *model.AppError) {

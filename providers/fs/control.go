@@ -70,7 +70,7 @@ func (c *Connection) BackgroundPlayback(ctx context.Context, file *model.Playbac
 		name = name[0:10]
 	}
 
-	res, err := c.executeWithContext(ctx, "wbt_background", fmt.Sprintf("start %s %d %s", s, volumeReduction, name))
+	res, err := c.executeWithContext(ctx, "wbt_background", "start "+s+template(model.CleanVariable(fmt.Sprintf(" %d %s", volumeReduction, name))))
 	if err == nil {
 		c.Lock()
 		c.playBackground++
@@ -117,7 +117,7 @@ func (c *Connection) Bridge(ctx context.Context, call model.Call, strategy strin
 
 	from += fmt.Sprintf(",effective_caller_id_name='%s',effective_caller_id_number='%s'", fixName(call.From().Name), call.From().Number)
 
-	dialString += "<sip_route_uri=sip:$${outbound_sip_proxy}," + from
+	dialString += from
 	for key, val := range vars {
 		dialString += fmt.Sprintf(",'%s'='%s'", key, val)
 	}
@@ -202,7 +202,8 @@ func (c *Connection) Bridge(ctx context.Context, call model.Call, strategy strin
 		c.Unlock()
 	}
 
-	return c.executeWithContext(ctx, "bridge", dialString)
+	return c.executeWithContext(ctx, "bridge",
+		template("<sip_route_uri=sip:$${outbound_sip_proxy},"+model.CleanVariable(dialString)))
 }
 
 func (c *Connection) Echo(ctx context.Context, delay int) (model.Response, *model.AppError) {
@@ -259,7 +260,7 @@ func (c *Connection) RecordFile(ctx context.Context, name, format string, maxSec
 	}
 
 	return c.executeWithContext(ctx, "record",
-		fmt.Sprintf("http_cache://http://$${cdr_url}%s %d %d %d", link, maxSec, silenceThresh, silenceHits))
+		template("http_cache://http://$${cdr_url}"+model.CleanVariable(fmt.Sprintf("%s %d %d %d", link, maxSec, silenceThresh, silenceHits))))
 }
 
 type SpeechAiMessage struct {
@@ -308,9 +309,9 @@ func (c *Connection) SendFileToAi(ctx context.Context, aiUrl string, m map[strin
 		return model.CallResponseError, sysURLError(err)
 	}
 
-	recUrl := fmt.Sprintf("http_cache://http://$${cdr_url}%s %d %d %d", link, maxSec, silenceThresh, silenceHits)
+	recordURL := template("http_cache://http://$${cdr_url}" + model.CleanVariable(fmt.Sprintf("%s %d %d %d", link, maxSec, silenceThresh, silenceHits)))
 
-	r, e := c.executeWithContext(ctx, "record", recUrl)
+	r, e := c.executeWithContext(ctx, "record", recordURL)
 
 	if e != nil {
 		return r, e
@@ -364,7 +365,7 @@ func (c *Connection) SendFileToAi(ctx context.Context, aiUrl string, m map[strin
 		return model.CallResponseError, sysURLError(err)
 	}
 
-	return c.executeWithContext(ctx, "playback", "http_cache://http://$${cdr_url}"+speechLink)
+	return c.executeWithContext(ctx, "playback", template("http_cache://http://$${cdr_url}"+model.CleanVariable(speechLink)))
 }
 
 func (c *Connection) buildRecordSessionPath(args *model.RecordSessionArgs) (template, *model.AppError) {
@@ -469,7 +470,7 @@ func (c *Connection) Park(ctx context.Context, name string, in bool, lotFrom, lo
 }
 
 func (c *Connection) Push(ctx context.Context, name, tag string) (model.Response, *model.AppError) {
-	return c.executeWithContext(ctx, "push", fmt.Sprintf("%s=%s", model.CleanVariable(name), model.CleanVariable(tag)))
+	return c.executeWithContext(ctx, "push", fmt.Sprintf("%s=%s", name, tag))
 }
 
 func (c *Connection) Redirect(ctx context.Context, uri []string) (model.Response, *model.AppError) {
@@ -549,6 +550,7 @@ func (c *Connection) TTS(ctx context.Context, provider string, params url.Values
 		return model.CallResponseError, err
 	}
 
+	link = model.CleanVariable(link)
 	fs := []string{
 		c.ttsProtocol(&tts, format, true) + link,
 		c.ttsProtocol(&tts, format, false) + link,
@@ -557,13 +559,13 @@ func (c *Connection) TTS(ctx context.Context, provider string, params url.Values
 		fs = append(fs, fmt.Sprintf("silence_stream://%d", timeout))
 	}
 
-	url := "file_string://" + strings.Join(fs, "!")
+	file := template("file_string://" + strings.Join(fs, "!"))
 
 	if digits != nil {
-		return c.PlaybackUrlAndGetDigits(ctx, url, digits)
-	} else {
-		return c.PlaybackUrl(ctx, url)
+		return c.playAndGetDigits(ctx, file, digits)
 	}
+
+	return c.executeWithContext(ctx, "playback", file)
 }
 
 func (c *Connection) TTSOpus(ctx context.Context, provider string, params url.Values, digits *model.PlaybackDigits, timeout int) (model.Response, *model.AppError) {
@@ -578,17 +580,17 @@ func (c *Connection) TTSOpus(ctx context.Context, provider string, params url.Va
 		return model.CallResponseError, sysURLError(err)
 	}
 
-	fileUrl := "http_cache://http://$${cdr_url}" + link
+	file := template("http_cache://http://$${cdr_url}" + model.CleanVariable(link))
 
 	if timeout > 0 {
-		fileUrl = fmt.Sprintf("file_string://%s!silence_stream://%d", fileUrl, timeout)
+		file = template(fmt.Sprintf("file_string://%s!silence_stream://%d", file, timeout))
 	}
 
 	if digits != nil {
-		return c.PlaybackUrlAndGetDigits(ctx, fileUrl, digits)
-	} else {
-		return c.PlaybackUrl(ctx, fileUrl)
+		return c.playAndGetDigits(ctx, file, digits)
 	}
+
+	return c.executeWithContext(ctx, "playback", file)
 }
 
 func (c *Connection) PlaybackUrl(ctx context.Context, url string) (model.Response, *model.AppError) {
@@ -605,10 +607,14 @@ func (c *Connection) PlaybackAndGetDigits(ctx context.Context, files []*model.Pl
 		return nil, model.NewAppError("FS", "fs.control.playback.err", nil, "not found file", http.StatusBadRequest)
 	}
 
-	return c.PlaybackUrlAndGetDigits(ctx, fileString, params)
+	return c.playAndGetDigits(ctx, fileString, params)
 }
 
 func (c *Connection) PlaybackUrlAndGetDigits(ctx context.Context, fileString string, params *model.PlaybackDigits) (model.Response, *model.AppError) {
+	return c.playAndGetDigits(ctx, template(model.CleanVariable(fileString)), params)
+}
+
+func (c *Connection) playAndGetDigits(ctx context.Context, file template, params *model.PlaybackDigits) (model.Response, *model.AppError) {
 	if params.Timeout == nil {
 		params.Timeout = model.NewInt(3000)
 	}
@@ -637,8 +643,11 @@ func (c *Connection) PlaybackUrlAndGetDigits(ctx context.Context, fileString str
 		dgTimeout = " " + strconv.Itoa(*params.DigitTimeout)
 	}
 
-	return c.executeWithContext(ctx, "play_and_get_digits", fmt.Sprintf("%d %d %d %d %s %s silence_stream://250 %s %s%s", *params.Min, *params.Max,
-		*params.Tries, *params.Timeout, params.Terminators, fileString, *params.SetVar, *params.Regexp, dgTimeout))
+	limits := fmt.Sprintf("%d %d %d %d %s ", *params.Min, *params.Max, *params.Tries, *params.Timeout, params.Terminators)
+	result := fmt.Sprintf(" silence_stream://250 %s %s%s", *params.SetVar, *params.Regexp, dgTimeout)
+
+	return c.executeWithContext(ctx, "play_and_get_digits",
+		template(model.CleanVariable(limits))+file+template(model.CleanVariable(result)))
 }
 
 func (c *Connection) SetSounds(ctx context.Context, lang, voice string) (model.Response, *model.AppError) {
@@ -667,19 +676,19 @@ func (c *Connection) Ringback(ctx context.Context, export bool, call, hold, tran
 	vars := model.Variables{}
 	if call != nil {
 		if l, ok := c.buildFileLink(call); ok {
-			vars["ringback"] = template(l)
+			vars["ringback"] = l
 		}
 	}
 
 	if hold != nil {
 		if l, ok := c.buildFileLink(hold); ok {
-			vars["hold_music"] = template(l)
+			vars["hold_music"] = l
 		}
 	}
 
 	if transfer != nil {
 		if l, ok := c.buildFileLink(transfer); ok {
-			vars["transfer_ringback"] = template(l)
+			vars["transfer_ringback"] = l
 		}
 	}
 
@@ -871,7 +880,7 @@ func (c *Connection) exportCallVariables(ctx context.Context, vars model.Variabl
 	return model.CallResponseOK, nil
 }
 
-func (c *Connection) getFileString(files []*model.PlaybackFile) (string, bool) {
+func (c *Connection) getFileString(files []*model.PlaybackFile) (template, bool) {
 	fileString := make([]string, 0, len(files))
 
 	for _, v := range files {
@@ -881,6 +890,8 @@ func (c *Connection) getFileString(files []*model.PlaybackFile) (string, bool) {
 				c.log.Error("build tts link", wlog.Err(err))
 				continue
 			}
+
+			link = model.CleanVariable(link)
 			fileString = append(fileString,
 				c.ttsProtocol(v.TTS, format, true)+link,
 				c.ttsProtocol(v.TTS, format, false)+link,
@@ -888,14 +899,14 @@ func (c *Connection) getFileString(files []*model.PlaybackFile) (string, bool) {
 			continue
 		}
 		if str, ok := c.buildFileLink(v); ok {
-			fileString = append(fileString, str)
+			fileString = append(fileString, string(str))
 		}
 	}
 	length := len(fileString)
 	if length == 1 {
-		return fileString[0], true
+		return template(fileString[0]), true
 	} else if length > 1 {
-		return "file_string://" + strings.Join(fileString, "!"), true
+		return template("file_string://" + strings.Join(fileString, "!")), true
 	} else {
 		return "", false
 	}
@@ -908,7 +919,7 @@ func (c *Connection) IsPlayBackground() bool {
 	return bg
 }
 
-func (c *Connection) buildFileLink(file *model.PlaybackFile) (string, bool) {
+func (c *Connection) buildFileLink(file *model.PlaybackFile) (template, bool) {
 	if file == nil || file.Type == nil {
 		return "", false
 	}
@@ -937,14 +948,14 @@ func (c *Connection) buildFileLink(file *model.PlaybackFile) (string, bool) {
 			return "", false
 		}
 
-		return fmt.Sprintf("tone_stream://%s", model.CleanVariable(*file.Name)), true
+		return template("tone_stream://" + model.CleanVariable(*file.Name)), true
 
 	case "silence":
 		if file.Name == nil {
 			return "silence_stream://-1", true
 		}
 
-		return fmt.Sprintf("silence_stream://%s", model.CleanVariable(*file.Name)), true
+		return template("silence_stream://" + model.CleanVariable(*file.Name)), true
 
 	case "http_audio":
 		var args model.HttpFileArgs
@@ -974,14 +985,15 @@ func (c *Connection) buildFileLink(file *model.PlaybackFile) (string, bool) {
 			c.log.Error("build redirect playback link", wlog.Err(err))
 			return "", false
 		}
-		return protocol + link, true
+
+		return template(protocol + model.CleanVariable(link)), true
 
 	case "local":
 		if file.Name == nil {
 			return "", false
 		}
 
-		return model.CleanVariable(*file.Name), true
+		return template(model.CleanVariable(*file.Name)), true
 
 	case "tts":
 		if file.TTS == nil {
@@ -992,7 +1004,8 @@ func (c *Connection) buildFileLink(file *model.PlaybackFile) (string, bool) {
 			c.log.Error("build tts link", wlog.Err(err))
 			return "", false
 		}
-		return c.ttsProtocol(file.TTS, format, false) + link, true
+
+		return template(c.ttsProtocol(file.TTS, format, false) + model.CleanVariable(link)), true
 	default:
 		return "", false
 	}
@@ -1049,14 +1062,14 @@ func (c *Connection) ttsProtocol(tts *model.TTSSettings, format string, prepare 
 	return protocol
 }
 
-func (c *Connection) mediaStreamLink(protocol string, fileId int, format string) (string, bool) {
-	link, err := c.sysurl.MediaStream(c.domainId, int64(fileId), format)
+func (c *Connection) mediaStreamLink(protocol string, fileID int, format string) (template, bool) {
+	link, err := c.sysurl.MediaStream(c.domainId, int64(fileID), format)
 	if err != nil {
 		c.log.Error("build media stream link", wlog.Err(err))
 		return "", false
 	}
 
-	return protocol + link, true
+	return template(protocol + model.CleanVariable(link)), true
 }
 
 func sysURLError(err error) *model.AppError {
