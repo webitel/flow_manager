@@ -28,9 +28,9 @@ func (s *server) GetVoipContact(ctx context.Context, domainId int64, id string, 
 		BotFlowId: c.GetBot().GetVoipFlowId(),
 	}
 
-	// TODO: temporary - the caller [from] policy is not enforced until OpenSIPS sends the device session
-	// and flow (bridge) gets its trusted caller ; the [to] declines are still applied.
-	if d := c.GetDecline(); d == v.DeclineCode_DECLINE_FROM_UNAUTHENTICATED || d == v.DeclineCode_DECLINE_FROM_NOT_PERMITTED {
+	// TODO: temporary - with no caller [from] (flow itself calls) its policy is not enforced until flow
+	// gets its trusted caller ; the [to] declines are still applied.
+	if d := c.GetDecline(); from == nil && (d == v.DeclineCode_DECLINE_FROM_UNAUTHENTICATED || d == v.DeclineCode_DECLINE_FROM_NOT_PERMITTED) {
 		s.log.Warn("im voip contact " + id + ": ignored caller decline " + d.String() + ": " + c.GetStatus().GetMessage())
 	} else if st := c.GetStatus(); st != nil && st.GetCode() != 0 {
 		res.HangupCause = model.SipCodeToHangupCause(st.GetCode())

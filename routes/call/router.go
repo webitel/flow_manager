@@ -111,12 +111,11 @@ func (r *Router) imInboundSchema(call *callParser) (schemaId int, ok bool) {
 }
 
 // imVoipSessionHeader is the SIP authenticated device session (im_account.session.id) of the IM caller ;
-// set by OpenSIPS on calls from IM clients and dropped from any other source.
-const imVoipSessionHeader = "variable_sip_h_X-Webitel-Session-Id"
+// set by OpenSIPS (im.cfg route[im_caller]) on calls from IM clients only.
+const imVoipSessionHeader = "variable_sip_h_X-Webitel-IM-Session-Id"
 
-// imVoipCaller is the caller identity of the call to resolve the IM voip contacts from:
-// the device session (OpenSIPS header) when given, else the caller IM contact id (SIP From user) ;
-// nil - not an IM call: the contacts are resolved for lookup only (declined).
+// imVoipCaller is the trusted caller identity of the call to resolve the IM voip contacts from:
+// the device session of the IM caller ; nil - not an IM call: flow itself is the caller.
 // TODO: [bot] and [webitel] user callers by the IM contact id.
 func imVoipCaller(call model.Call) *model.ImVoipPeer {
 	from := call.From()
@@ -128,10 +127,6 @@ func imVoipCaller(call model.Call) *model.ImVoipPeer {
 		return &model.ImVoipPeer{SessionId: sid}
 	}
 
-	if from.Number != "" {
-		return &model.ImVoipPeer{Id: from.Number}
-	}
-
 	return nil
 }
 
@@ -141,7 +136,8 @@ func setImCallerName(call *callParser, resolver model.ImVoipResolver, from *mode
 		return
 	}
 
-	caller, err := resolver.GetVoipContact(call.Context(), int64(call.DomainId()), from.Number, nil)
+	// the caller resolves itself: declined (calling self), the name is returned anyway
+	caller, err := resolver.GetVoipContact(call.Context(), int64(call.DomainId()), from.Number, imVoipCaller(call))
 	if err != nil {
 		call.Log().Error("resolve im caller "+from.Number+": "+err.Error(), wlog.Err(err))
 		return
