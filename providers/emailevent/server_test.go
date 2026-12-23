@@ -28,8 +28,10 @@ func newTestServer(t *testing.T, st store.EmailEventStore, timeout time.Duration
 	t.Helper()
 
 	cfg := model.EmailEventsSettings{Prefetch: 1, Workers: 1,
-		Retention: time.Hour, CleanupInterval: time.Hour, CleanupBatch: 1}
-	s, err := NewServer("flow-1", cfg, "amqp://localhost", st, &fakeWaker{}, testLog, false)
+		Retention: time.Hour, CleanupInterval: time.Hour, CleanupBatch: 1,
+		RouteTimeout: time.Minute, RouteWatcherInterval: time.Second, RouteWatcherBatch: 1, RouteLease: time.Minute,
+		RouteRetryMaxInterval: time.Minute, RouteMaxAttempts: 1}
+	s, err := NewServer("flow-1", cfg, "amqp://localhost", st, &fakeWaker{}, nil, testLog, false)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -122,6 +124,10 @@ func (s *claimStore) Claim(context.Context, string, time.Duration) (*model.Email
 	}
 
 	return nil, nil
+}
+
+func (s *claimStore) InitRoute(_ context.Context, _, eventId string, _ bool, _ *int32, _ string, _ time.Duration) (*model.EmailRoute, *model.AppError) {
+	return &model.EmailRoute{EventId: eventId, State: model.EmailRouteNotNeeded}, nil
 }
 
 func (s *claimStore) MarkAccepted(ctx context.Context, _, _ string) (model.EmailEventAcceptResult, *model.AppError) {

@@ -40,14 +40,10 @@ const maxRoutingAddressSize = 254
 // Flow outlives the worker.
 func NewConnection(ctx context.Context, nodeId string, event *InboundMessage, log *wlog.Logger) *Connection {
 	ctx, cancel := context.WithCancel(ctx)
-	var from string
-	if len(event.Snapshot.From) != 0 && len(event.Snapshot.From[0].Address) <= maxRoutingAddressSize {
-		from = model.NormalizeEmailRoutingAddress(event.Snapshot.From[0].Address)
-	}
 
 	return &Connection{
 		event:              event,
-		initialFromAddress: from,
+		initialFromAddress: RoutingFromAddress(event),
 		nodeId:             nodeId,
 		schemaId:           int(*event.FlowId),
 		variables:          variables(event),
@@ -139,6 +135,16 @@ func (c *Connection) EventId() string {
 
 func (c *Connection) ThreadId() int64 {
 	return c.event.ThreadId
+}
+
+// RoutingFromAddress is the normalized first From of the event, the routing key of the history;
+// "" when From is missing, longer than an address can be or not an address.
+func RoutingFromAddress(event *InboundMessage) string {
+	if len(event.Snapshot.From) == 0 || len(event.Snapshot.From[0].Address) > maxRoutingAddressSize {
+		return ""
+	}
+
+	return model.NormalizeEmailRoutingAddress(event.Snapshot.From[0].Address)
 }
 
 func (c *Connection) InitialFromAddress() string {
