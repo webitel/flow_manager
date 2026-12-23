@@ -25,7 +25,7 @@ const (
 	recordActionStop           string = "stop"
 	defaultRecordSessionFormat string = "mp3"
 	defaultRecordSessionMinSec int    = 2
-	recordSessionTemplate      string = "${caller_id_number}_${destination_number}"
+	recordSessionTemplate      string = "${caller_id_number.uri()}_${destination_number.uri()}"
 	recordFilePrefix           string = "recordFile_"
 	defaultRecordingVarName    string = "wbt_record_session_path"
 	defaultSysRecordingVarName string = "wbt_record_all_calls_path"
@@ -34,9 +34,13 @@ const (
 
 func recordEpoch() string { return strconv.FormatInt(time.Now().Unix(), 10) }
 
-func formatRecordSessionName() string { return recordEpoch() + "_" + recordSessionTemplate }
+func formatRecordSessionName(call model.Call) string {
+	return recordEpoch() + "_" + model.ParseText(call, recordSessionTemplate)
+}
 
-func formatSysRecordingName() string { return formatRecordSessionName() + sysRecordSessionSuffix }
+func formatSysRecordingName(call model.Call) string {
+	return formatRecordSessionName(call) + sysRecordSessionSuffix
+}
 
 type RecordSessionArg struct {
 	Action         string
@@ -50,14 +54,14 @@ type RecordSessionArg struct {
 	SetVar         string `json:"setVar"`
 }
 
-func (a *RecordSessionArg) Normalize() {
+func (a *RecordSessionArg) Normalize(call model.Call) {
 	a.Type = strings.ToLower(strings.TrimSpace(a.Type))
 	if a.Type == "" {
 		a.Type = defaultRecordSessionFormat
 	}
 
 	if strings.TrimSpace(a.Name) == "" {
-		a.Name = formatRecordSessionName()
+		a.Name = formatRecordSessionName(call)
 	}
 
 	normalizeRecordName(&a.Name)
@@ -132,7 +136,7 @@ func (r *Router) recordSession(ctx context.Context, scope *flow.Flow, call model
 		return nil, err
 	}
 
-	argv.Normalize()
+	argv.Normalize(call)
 
 	if argv.IsStop() {
 		return call.RecordSessionStop(ctx, argv.PathVar())
@@ -143,7 +147,7 @@ func (r *Router) recordSession(ctx context.Context, scope *flow.Flow, call model
 
 func (r *Router) startRecordAllCalls(ctx context.Context, call model.Call) *model.AppError {
 	sysRecordRequest := &model.RecordSessionArgs{
-		Name:           formatSysRecordingName(),
+		Name:           formatSysRecordingName(call),
 		Format:         defaultRecordSessionFormat,
 		MinSec:         defaultRecordSessionMinSec,
 		Stereo:         true,

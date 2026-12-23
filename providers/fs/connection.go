@@ -481,12 +481,7 @@ func (c *Connection) setDisconnectedVariables(vars model.Variables) (model.Respo
 }
 
 func (c *Connection) setChannelVariables(ctx context.Context, pref string, vars model.Variables) (model.Response, *model.AppError) {
-	str := "^^"
-	for k, v := range vars {
-		str += fmt.Sprintf(`~'%s%s'=%v`, pref, k, model.EscapeMultiset(fmt.Sprintf("%v", v)))
-	}
-
-	return c.executeWithContext(ctx, "multiset", str)
+	return c.executeWithContext(ctx, "multiset", multisetArg(pref, vars))
 }
 
 func (c *Connection) setInternal(ctx context.Context, vars model.Variables) (model.Response, *model.AppError) {
@@ -516,7 +511,7 @@ func (c *Connection) Set(ctx context.Context, vars model.Variables) (model.Respo
 func (c *Connection) SetAll(ctx context.Context, vars model.Variables) (model.Response, *model.AppError) {
 	var err *model.AppError
 	for k, v := range vars {
-		if _, err = c.executeWithContext(ctx, "export", fmt.Sprintf(`'%s'='%v'`, c.UserVariablePrefix(k), v)); err != nil {
+		if _, err = c.executeWithContext(ctx, "export", fmt.Sprintf(`'%s'='%s'`, model.CleanVariable(c.UserVariablePrefix(k)), variableValue(v))); err != nil {
 			return nil, err
 		}
 	}
@@ -548,7 +543,7 @@ func (c *Connection) DumpExportVariables() map[string]string {
 func (c *Connection) SetNoLocal(ctx context.Context, vars model.Variables) (model.Response, *model.AppError) {
 	var err *model.AppError
 	for k, v := range vars {
-		if _, err = c.executeWithContext(ctx, "export", fmt.Sprintf(`nolocal:'%s'='%v'`, k, v)); err != nil {
+		if _, err = c.executeWithContext(ctx, "export", fmt.Sprintf(`nolocal:'%s'='%s'`, model.CleanVariable(k), variableValue(v))); err != nil {
 			return nil, err
 		}
 	}

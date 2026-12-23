@@ -123,10 +123,16 @@ func (r *Router) TTS(ctx context.Context, scope *flow.Flow, call model.Call, arg
 }
 
 func setSttVar(ctx context.Context, varName string, call model.Call) {
+	// The event of an executed application brings the current variables.
+	_, _ = call.Set(ctx, map[string]any{
+		"google_refresh_vars": "true",
+	})
+
 	if varName == "" {
-		varName = "google_refresh_vars" // need execute event
+		return
 	}
-	call.Set(ctx, map[string]any{
-		varName: "${google_transcript}",
+
+	_, _ = call.Set(ctx, map[string]any{
+		varName: call.GetVariable("variable_google_transcript"),
 	})
 }

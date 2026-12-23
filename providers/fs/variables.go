@@ -1,6 +1,11 @@
 package fs
 
-import "strings"
+import (
+	"fmt"
+	"strings"
+
+	"github.com/webitel/flow_manager/model"
+)
 
 const (
 	exportedPrefix         = "usr_"
@@ -21,6 +26,32 @@ func resolveExportVariables(vars map[string]any) []string {
 	}
 
 	return result
+}
+
+// template is a value with variables that FreeSWITCH fills in, such as $${cdr_url}.
+// Only the service may write them: clean the call data with model.CleanVariable.
+type template string
+
+// variableValue returns v as text for FreeSWITCH. In everything but a template ${name} stays text.
+func variableValue(v any) string {
+	if t, ok := v.(template); ok {
+		return string(t)
+	}
+
+	return model.CleanVariable(fmt.Sprintf("%v", v))
+}
+
+// multisetArg returns the argument of the multiset application for vars.
+func multisetArg(pref string, vars model.Variables) string {
+	var b strings.Builder
+
+	b.WriteString("^^")
+
+	for k, v := range vars {
+		fmt.Fprintf(&b, `~'%s'=%s`, model.CleanVariable(pref+k), model.EscapeMultiset(variableValue(v)))
+	}
+
+	return b.String()
 }
 
 // FIXME ...

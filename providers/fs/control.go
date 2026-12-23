@@ -367,13 +367,13 @@ func (c *Connection) SendFileToAi(ctx context.Context, aiUrl string, m map[strin
 	return c.executeWithContext(ctx, "playback", "http_cache://http://$${cdr_url}"+speechLink)
 }
 
-func (c *Connection) buildRecordSessionPath(args *model.RecordSessionArgs) (string, *model.AppError) {
+func (c *Connection) buildRecordSessionPath(args *model.RecordSessionArgs) (template, *model.AppError) {
 	link, err := c.sysurl.RecordingUpload(c.DomainId(), c.Id(), args.Name+"."+args.Format, args.Format, nil)
 	if err != nil {
 		return "", sysURLError(err)
 	}
 
-	return "http_cache://http://$${cdr_url}" + link, nil
+	return template("http_cache://http://$${cdr_url}" + model.CleanVariable(link)), nil
 }
 
 func (c *Connection) RecordSession(ctx context.Context, args *model.RecordSessionArgs) (model.Response, *model.AppError) {
@@ -469,7 +469,7 @@ func (c *Connection) Park(ctx context.Context, name string, in bool, lotFrom, lo
 }
 
 func (c *Connection) Push(ctx context.Context, name, tag string) (model.Response, *model.AppError) {
-	return c.executeWithContext(ctx, "push", fmt.Sprintf("%s=%s", name, tag))
+	return c.executeWithContext(ctx, "push", fmt.Sprintf("%s=%s", model.CleanVariable(name), model.CleanVariable(tag)))
 }
 
 func (c *Connection) Redirect(ctx context.Context, uri []string) (model.Response, *model.AppError) {
@@ -650,7 +650,7 @@ func (c *Connection) SetSounds(ctx context.Context, lang, voice string) (model.R
 	}
 
 	return c.setInternal(ctx, model.Variables{
-		"sound_prefix":     `/$${sounds_dir}/` + strings.Join(s, `/`) + `/` + voice,
+		"sound_prefix":     template(`/$${sounds_dir}/` + model.CleanVariable(strings.Join(s, `/`)+`/`+voice)),
 		"default_language": s[0],
 	})
 }
@@ -667,19 +667,19 @@ func (c *Connection) Ringback(ctx context.Context, export bool, call, hold, tran
 	vars := model.Variables{}
 	if call != nil {
 		if l, ok := c.buildFileLink(call); ok {
-			vars["ringback"] = l
+			vars["ringback"] = template(l)
 		}
 	}
 
 	if hold != nil {
 		if l, ok := c.buildFileLink(hold); ok {
-			vars["hold_music"] = l
+			vars["hold_music"] = template(l)
 		}
 	}
 
 	if transfer != nil {
 		if l, ok := c.buildFileLink(transfer); ok {
-			vars["transfer_ringback"] = l
+			vars["transfer_ringback"] = template(l)
 		}
 	}
 
@@ -936,13 +936,15 @@ func (c *Connection) buildFileLink(file *model.PlaybackFile) (string, bool) {
 		if file.Name == nil {
 			return "", false
 		}
-		return fmt.Sprintf("tone_stream://%s", *file.Name), true
+
+		return fmt.Sprintf("tone_stream://%s", model.CleanVariable(*file.Name)), true
 
 	case "silence":
 		if file.Name == nil {
 			return "silence_stream://-1", true
 		}
-		return fmt.Sprintf("silence_stream://%s", *file.Name), true
+
+		return fmt.Sprintf("silence_stream://%s", model.CleanVariable(*file.Name)), true
 
 	case "http_audio":
 		var args model.HttpFileArgs
@@ -978,7 +980,8 @@ func (c *Connection) buildFileLink(file *model.PlaybackFile) (string, bool) {
 		if file.Name == nil {
 			return "", false
 		}
-		return *file.Name, true
+
+		return model.CleanVariable(*file.Name), true
 
 	case "tts":
 		if file.TTS == nil {
