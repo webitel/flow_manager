@@ -3,7 +3,22 @@ package fs
 import (
 	"slices"
 	"testing"
+	"testing/synctest"
+
+	"github.com/webitel/flow_manager/model"
 )
+
+func TestConnection_parseEpoch(t *testing.T) {
+	t.Parallel()
+
+	// synctest starts the clock at 2000-01-01 00:00:00 UTC.
+	synctest.Test(t, func(t *testing.T) {
+		got := model.ParseText(&Connection{}, "rec_${strepoch()}")
+		if want := "rec_946684800"; got != want {
+			t.Fatalf("ParseText() = %q, want %q", got, want)
+		}
+	})
+}
 
 func TestResolveExportVariables(t *testing.T) {
 	t.Parallel()
