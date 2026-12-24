@@ -198,6 +198,7 @@ func (r *Router) handle(conn model.Connection) {
 			return
 		}
 		call.Log().Info(fmt.Sprintf("im call from: %s to bot %s schema %d", call.From().String(), call.Destination(), schemaId))
+		setImMetadata(call)
 		routing, err = r.fm.SearchTransferredRouting(call.DomainId(), schemaId)
 	} else if isTransfer && queueId == nil && (ccXfer || !call.IsOriginateRequest()) {
 		call.Log().Info("transfer from: " + call.From().String() + " to destination " + call.Destination())
