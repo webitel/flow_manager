@@ -18,7 +18,7 @@ const imMetadataHeader = "variable_sip_h_X-Webitel-Metadata"
 
 // limits of the IM call metadata ; over a limit the metadata is not set at all.
 const (
-	imMetadataMaxSize = 4096 // bytes of the header value
+	imMetadataMaxSize = 1024 // bytes of the header value
 	imMetadataMaxVars = 50
 )
 
