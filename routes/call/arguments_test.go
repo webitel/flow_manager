@@ -3,6 +3,7 @@ package call
 import (
 	"context"
 	"maps"
+	"slices"
 	"testing"
 
 	"github.com/webitel/flow_manager/flow"
@@ -22,7 +23,14 @@ func (c *argumentCall) ParseText(text string, ops ...model.ParseOption) string {
 }
 
 func (c *argumentCall) Get(name string) (string, bool) {
-	return "100", name == "destination_number"
+	switch name {
+	case "destination_number":
+		return "100", true
+	case "caller_id_name":
+		return `"Sales" ${destination_number}`, true
+	}
+
+	return "", false
 }
 
 func (c *argumentCall) SetAll(_ context.Context, vars model.Variables) (model.Response, *model.AppError) {
@@ -64,6 +72,7 @@ func TestVariablesInArguments(t *testing.T) {
 		{"setAll", r.setAll, vars, "", wantVars},
 		{"setNoLocal", r.setNoLocal, vars, "", wantVars},
 		{"say", r.say, "en number ${destination_number}", "en number 100", nil},
+		{"say once", r.say, "en ${caller_id_name}", `en "Sales" ${destination_number}`, nil},
 		{"park", r.park, map[string]any{"name": "p${destination_number}", "lot": "1-2"}, "p100", nil},
 	}
 
@@ -101,5 +110,29 @@ func TestRouter_bridgeVariables(t *testing.T) {
 	}
 	if !maps.Equal(got, want) {
 		t.Errorf("variables = %v; want %v", got, want)
+	}
+}
+
+func TestReplaceBridgeRequest(t *testing.T) {
+	endpoints, err := replaceBridgeRequest(&argumentCall{}, []any{map[string]any{
+		"type":       "user",
+		"extension":  "${destination_number}",
+		"idle":       true,
+		"parameters": map[string]any{"name": "${caller_id_name}", "timeout": 30},
+	}})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if got := endpoints[0]["extension"]; got != "100" {
+		t.Errorf("extension = %v; want 100", got)
+	}
+
+	got := getVars(endpoints[0], nil)
+	slices.Sort(got)
+
+	want := []string{`name="Sales" ${destination_number}`, "timeout=30"}
+	if !slices.Equal(got, want) {
+		t.Errorf("variables = %q; want %q", got, want)
 	}
 }

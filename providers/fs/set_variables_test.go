@@ -43,7 +43,7 @@ func TestMultisetArg(t *testing.T) {
 		vars model.Variables
 		want template
 	}{
-		{"plain value", model.Variables{"sum": `it's {"price":"5$"} ~`}, `^^~'sum'=it\\'s {"price":"5$"} \~`},
+		{"plain value", model.Variables{"sum": `it's {"price":"5$"} ~`}, `^^~'sum'=it\\'s {"price":"5$"} \\~`},
 		{"variable name in value", model.Variables{"text": "${uuid}"}, `^^~'text'=%{uuid}`},
 		{"variable name in name", model.Variables{"${uuid}": 1}, `^^~'%{uuid}'=1`},
 		{"quote in name", model.Variables{"it's": 1}, `^^~'it\\'s'=1`},
@@ -56,6 +56,37 @@ func TestMultisetArg(t *testing.T) {
 
 			if got := multisetArg("", tt.vars); got != tt.want {
 				t.Errorf("multisetArg(%q) = %q; want %q", tt.vars, got, tt.want)
+			}
+		})
+	}
+}
+
+func TestEndpointDialString(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name     string
+		endpoint model.Endpoint
+		want     string
+	}{
+		{
+			"user",
+			model.Endpoint{TypeName: "user", Id: model.NewInt(5), Name: model.NewString("Sales, Kyiv"), Destination: model.NewString("100")},
+			`[^^~wbt_to_type=user~wbt_to_id=5~wbt_to_name=Sales\\\\, Kyiv~wbt_to_number=100]sofia/sip/100@example.com`,
+		},
+		{
+			"variables",
+			model.Endpoint{TypeName: "dest", Number: model.NewString("+380"), Variables: []string{"a=x=1", "b="}},
+			`[^^~wbt_to_type=dest~a=x\\\\\\\\\\\\\\\\=1~b=~wbt_to_number=+380]sofia/sip/100@example.com`,
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			if got := endpointDialString(&tt.endpoint, "100@example.com"); got != tt.want {
+				t.Errorf("endpointDialString() = %q; want %q", got, tt.want)
 			}
 		})
 	}

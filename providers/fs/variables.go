@@ -48,7 +48,7 @@ func multisetArg(pref string, vars model.Variables) template {
 	b.WriteString("^^")
 
 	for k, v := range vars {
-		fmt.Fprintf(&b, `~'%s'=%s`, model.EscapeMultiset(model.CleanVariable(pref+k)), model.EscapeMultiset(variableValue(v)))
+		fmt.Fprintf(&b, `~'%s'=%s`, model.EscapeMultisetName(model.CleanVariable(pref+k)), model.EscapeMultisetValue(variableValue(v)))
 	}
 
 	return template(b.String())

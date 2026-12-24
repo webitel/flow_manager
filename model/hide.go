@@ -16,9 +16,6 @@ const minHiddenText = 8
 // variableReference matches the start of ${name}.
 var variableReference = regexp.MustCompile(`\$([\\']*\{)`)
 
-// multisetSpecial matches ~ and ' with the backslashes before them, and the backslashes at the end.
-var multisetSpecial = regexp.MustCompile(`\\*[~']|\\+$`)
-
 // Hide masks a secret value in the logs of c. name goes to the record about a value too short to hide.
 func Hide(c Connection, name, value string) {
 	short := false
@@ -62,7 +59,13 @@ func hiddenForms(value string) []string {
 		}
 
 		if strings.ContainsAny(text, "'~") {
-			forms = append(forms, EscapeMultiset(clean), UrlEncoded(text))
+			forms = append(forms, UrlEncoded(text))
+		}
+
+		for _, form := range []string{EscapeMultisetValue(clean), EscapeBridgeVariable(text), EscapeEndpointVariable(text)} {
+			if form != text && form != clean {
+				forms = append(forms, form)
+			}
 		}
 	}
 
@@ -91,25 +94,4 @@ func secretStrings(texts []string, v any, secret bool) []string {
 // CleanVariable replaces $ with % in every ${name} of src, like switch_var_clean_string in FreeSWITCH.
 func CleanVariable(src string) string {
 	return variableReference.ReplaceAllString(src, "%$1")
-}
-
-// EscapeMultiset escapes a value for the multiset application of FreeSWITCH,
-// which drops one half of the backslashes twice.
-func EscapeMultiset(src string) string {
-	return multisetSpecial.ReplaceAllStringFunc(src, func(run string) string {
-		count := strings.Count(run, `\`)
-
-		var add int
-
-		switch run[len(run)-1] {
-		case '~':
-			add = [4]int{1, 0, 0, 2}[count%4]
-		case '\'':
-			add = [4]int{2, 1, 0, 3}[count%4]
-		default:
-			add = 3 * count
-		}
-
-		return strings.Repeat(`\`, add) + run
-	})
 }

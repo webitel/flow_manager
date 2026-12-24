@@ -1,12 +1,8 @@
 package model
 
-import (
-	"fmt"
-	"strings"
+import "github.com/lib/pq"
 
-	"github.com/lib/pq"
-)
-
+// Endpoint is a destination of a bridge. Variables is a list of name=value, not escaped.
 type Endpoint struct {
 	Id          *int              `json:"id" db:"id"`
 	Name        *string           `json:"name" db:"name"`
@@ -20,24 +16,4 @@ type Endpoint struct {
 	HasPush     *bool             `json:"has_push" db:"has_push"`
 	// HangupCause - do not originate, fail this endpoint with the cause (im)
 	HangupCause string `json:"hangup_cause,omitempty" db:"-"`
-}
-
-func (e *Endpoint) ToStringVariables() string {
-	vars := make([]string, len(e.Variables), len(e.Variables)+3)
-	vars = e.Variables
-	if e.Id != nil {
-		vars = append(vars, fmt.Sprintf("wbt_to_id=%d", *e.Id))
-	}
-
-	if e.Name != nil {
-		vars = append(vars, fmt.Sprintf("wbt_to_name='%s'", *e.Name))
-	}
-
-	if e.Number != nil {
-		vars = append(vars, fmt.Sprintf("wbt_to_number='%s'", *e.Number))
-	} else if e.Destination != nil {
-		vars = append(vars, fmt.Sprintf("wbt_to_number='%s'", *e.Destination))
-	}
-
-	return fmt.Sprintf("wbt_to_type=%s,%s", e.TypeName, strings.Join(vars, ","))
 }

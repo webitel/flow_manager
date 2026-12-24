@@ -104,7 +104,7 @@ func (r *Router) TTS(ctx context.Context, scope *flow.Flow, call model.Call, arg
 			return nil, err
 		}
 
-		setSttVar(ctx, argv.GetSpeech.SetVar, call)
+		setErr := setSttVar(ctx, argv.GetSpeech.SetVar, call)
 
 		answer := call.GetVariable("variable_google_transcript")
 		if argv.GetSpeech.Question != "" {
@@ -112,6 +112,10 @@ func (r *Router) TTS(ctx context.Context, scope *flow.Flow, call model.Call, arg
 				Question: argv.GetSpeech.Question,
 				Answer:   answer,
 			})
+		}
+
+		if setErr != nil {
+			return nil, setErr
 		}
 
 		return model.CallResponseOK, nil
@@ -122,17 +126,21 @@ func (r *Router) TTS(ctx context.Context, scope *flow.Flow, call model.Call, arg
 	return call.TTS(ctx, provider, params, argv.TTSSettings, argv.GetDigits, 0)
 }
 
-func setSttVar(ctx context.Context, varName string, call model.Call) {
+func setSttVar(ctx context.Context, varName string, call model.Call) *model.AppError {
 	// The event of an executed application brings the current variables.
-	_, _ = call.Set(ctx, map[string]any{
+	if _, err := call.Set(ctx, map[string]any{
 		"google_refresh_vars": "true",
-	})
-
-	if varName == "" {
-		return
+	}); err != nil {
+		return err
 	}
 
-	_, _ = call.Set(ctx, map[string]any{
+	if varName == "" {
+		return nil
+	}
+
+	_, err := call.Set(ctx, map[string]any{
 		varName: call.GetVariable("variable_google_transcript"),
 	})
+
+	return err
 }

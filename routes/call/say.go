@@ -7,11 +7,10 @@ import (
 )
 
 func (r *Router) say(ctx context.Context, scope *flow.Flow, call model.Call, args interface{}) (model.Response, *model.AppError) {
-	var argv string
-
-	if err := r.Decode(scope, args, &argv); err != nil {
-		return nil, err
+	text, ok := args.(string)
+	if !ok {
+		return model.CallResponseError, ErrorRequiredParameter("say", "text")
 	}
 
-	return call.Say(ctx, argv)
+	return call.Say(ctx, call.ParseText(text))
 }

@@ -97,7 +97,7 @@ func (c *Connection) BackgroundPlaybackStop(ctx context.Context, name string) (m
 func (c *Connection) Bridge(ctx context.Context, call model.Call, strategy string, vars map[string]string,
 	endpoints []*model.Endpoint, codecs []string, hook chan struct{}, pickup string,
 ) (model.Response, *model.AppError) {
-	var dialString, separator string
+	var separator string
 
 	if strategy == "failover" {
 		separator = "|"
@@ -107,46 +107,57 @@ func (c *Connection) Bridge(ctx context.Context, call model.Call, strategy strin
 		separator = ","
 	}
 
-	var from string
+	var dialString strings.Builder
+
+	add := func(name string, value any) {
+		dialString.WriteString("," + model.EscapeBridgeVariable(name) + "=" + model.EscapeBridgeVariable(fmt.Sprintf("%v", value)))
+	}
+
 	// FIXME
 	// origination_callee_id_name
+	dialString.WriteString("<sip_route_uri=sip:$${outbound_sip_proxy}")
 
-	from = fmt.Sprintf("sip_copy_custom_headers=false,sip_h_X-Webitel-Domain-Id=%d,sip_h_X-Webitel-Origin=flow,wbt_parent_id=%s,wbt_from_type=%s,wbt_from_id=%s,wbt_destination='%s'"+
-		",wbt_from_number='%s',wbt_from_name='%s'",
-		call.DomainId(), call.Id(), call.From().Type, call.From().Id, call.Destination(), call.From().Number, fixName(call.From().Name))
+	from := call.From()
 
-	from += fmt.Sprintf(",effective_caller_id_name='%s',effective_caller_id_number='%s'", fixName(call.From().Name), call.From().Number)
+	add("sip_copy_custom_headers", false)
+	add("sip_h_X-Webitel-Domain-Id", call.DomainId())
+	add("sip_h_X-Webitel-Origin", "flow")
+	add("wbt_parent_id", call.Id())
+	add("wbt_from_type", from.Type)
+	add("wbt_from_id", from.Id)
+	add("wbt_destination", call.Destination())
+	add("wbt_from_number", from.Number)
+	add("wbt_from_name", fixName(from.Name))
+	add("effective_caller_id_name", fixName(from.Name))
+	add("effective_caller_id_number", from.Number)
 
-	dialString += from
-	for key, val := range vars {
-		dialString += fmt.Sprintf(",'%s'='%s'", key, val)
+	for name, value := range vars {
+		add(name, value)
 	}
 
 	if c.transferFromId != "" {
-		dialString += ",wbt_transfer_from=" + c.transferFromId
+		add("wbt_transfer_from", c.transferFromId)
 	}
 
 	if codecs != nil {
-		dialString += ",absolute_codec_string='" + strings.Join(codecs, ",") + "'"
+		add("absolute_codec_string", strings.Join(codecs, ","))
 	}
 
 	c.RLock()
 	exportVariables := slices.Clone(c.exportVariables)
 	c.RUnlock()
 
-	if len(exportVariables) > 0 {
-		for _, v := range exportVariables {
-			if val, ok := c.Get(v); ok {
-				dialString += fmt.Sprintf(",'%s%s'='%s'", exportedPrefix, v, val)
-			}
+	for _, name := range exportVariables {
+		if value, ok := c.Get(name); ok {
+			add(exportedPrefix+name, value)
 		}
 	}
 
 	if c.meetingId != "" {
-		dialString += fmt.Sprintf(",sip_h_X-Webitel-Meeting='%s'", c.meetingId)
+		add("sip_h_X-Webitel-Meeting", c.meetingId)
 	}
 
-	dialString += ">"
+	dialString.WriteString(">")
 
 	end := make([]string, 0, len(endpoints))
 
@@ -168,7 +179,7 @@ func (c *Connection) Bridge(ctx context.Context, call model.Call, strategy strin
 				}
 
 				e.TypeName = "dest"
-				end = append(end, fmt.Sprintf("[%s]sofia/sip/%s", e.ToStringVariables(), *e.Destination))
+				end = append(end, endpointDialString(e, *e.Destination))
 			}
 		case "user":
 			if e == nil || e.Destination == nil {
@@ -176,24 +187,25 @@ func (c *Connection) Bridge(ctx context.Context, call model.Call, strategy strin
 			} else if e.Dnd != nil && *e.Dnd {
 				end = append(end, "error/USER_BUSY")
 			} else {
-				end = append(end, fmt.Sprintf("[%s]sofia/sip/%s@%s", e.ToStringVariables(), *e.Destination, call.DomainName()))
+				end = append(end, endpointDialString(e, *e.Destination+"@"+call.DomainName()))
 			}
 		case "im":
 			if e != nil && e.HangupCause != "" {
-				end = append(end, "error/"+e.HangupCause)
+				end = append(end, "error/"+model.EscapeBridgeDestination(e.HangupCause))
 			} else if e == nil || e.Destination == nil {
 				end = append(end, "error/UNALLOCATED_NUMBER")
 			} else {
 				// destination is resolved SIP AOR: user@realm
-				end = append(end, fmt.Sprintf("[%s]sofia/sip/%s", e.ToStringVariables(), *e.Destination))
+				end = append(end, endpointDialString(e, *e.Destination))
 			}
 		}
 	}
 
 	if pickup != "" {
-		dialString += fmt.Sprintf("pickup/%s:_:", c.PickupHash(pickup))
+		dialString.WriteString("pickup/" + model.EscapeBridgeDestination(c.PickupHash(pickup)) + ":_:")
 	}
-	dialString += strings.Join(end, separator)
+
+	dialString.WriteString(strings.Join(end, separator))
 
 	if hook != nil {
 		// todo
@@ -202,8 +214,42 @@ func (c *Connection) Bridge(ctx context.Context, call model.Call, strategy strin
 		c.Unlock()
 	}
 
-	return c.executeWithContext(ctx, "bridge",
-		template("<sip_route_uri=sip:$${outbound_sip_proxy},"+model.CleanVariable(dialString)))
+	return c.executeWithContext(ctx, "bridge", template(dialString.String()))
+}
+
+// endpointDialString returns the SIP destination with the variables of the endpoint.
+func endpointDialString(e *model.Endpoint, destination string) string {
+	var b strings.Builder
+
+	add := func(name, value string) {
+		b.WriteString("~" + model.EscapeEndpointVariable(name) + "=" + model.EscapeEndpointVariable(value))
+	}
+
+	b.WriteString("[^^")
+	add("wbt_to_type", e.TypeName)
+
+	for _, variable := range e.Variables {
+		name, value, _ := strings.Cut(variable, "=")
+		add(name, value)
+	}
+
+	if e.Id != nil {
+		add("wbt_to_id", strconv.Itoa(*e.Id))
+	}
+
+	if e.Name != nil {
+		add("wbt_to_name", *e.Name)
+	}
+
+	if e.Number != nil {
+		add("wbt_to_number", *e.Number)
+	} else if e.Destination != nil {
+		add("wbt_to_number", *e.Destination)
+	}
+
+	b.WriteString("]sofia/sip/" + model.EscapeBridgeDestination(destination))
+
+	return b.String()
 }
 
 func (c *Connection) Echo(ctx context.Context, delay int) (model.Response, *model.AppError) {
@@ -593,10 +639,6 @@ func (c *Connection) TTSOpus(ctx context.Context, provider string, params url.Va
 	return c.executeWithContext(ctx, "playback", file)
 }
 
-func (c *Connection) PlaybackUrl(ctx context.Context, url string) (model.Response, *model.AppError) {
-	return c.executeWithContext(ctx, "playback", url)
-}
-
 func (c *Connection) RefreshVars(ctx context.Context) (model.Response, *model.AppError) {
 	return c.executeWithContext(ctx, "dump", "")
 }
@@ -608,10 +650,6 @@ func (c *Connection) PlaybackAndGetDigits(ctx context.Context, files []*model.Pl
 	}
 
 	return c.playAndGetDigits(ctx, fileString, params)
-}
-
-func (c *Connection) PlaybackUrlAndGetDigits(ctx context.Context, fileString string, params *model.PlaybackDigits) (model.Response, *model.AppError) {
-	return c.playAndGetDigits(ctx, template(model.CleanVariable(fileString)), params)
 }
 
 func (c *Connection) playAndGetDigits(ctx context.Context, file template, params *model.PlaybackDigits) (model.Response, *model.AppError) {
