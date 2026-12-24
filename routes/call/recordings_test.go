@@ -1,6 +1,84 @@
 package call
 
-import "testing"
+import (
+	"context"
+	"testing"
+	"testing/synctest"
+
+	"github.com/webitel/flow_manager/flow"
+	"github.com/webitel/flow_manager/model"
+)
+
+type recordCall struct {
+	model.Call
+
+	name string
+}
+
+func (c *recordCall) IVRQueueId() *int { return nil }
+
+func (c *recordCall) RecordSession(_ context.Context, args *model.RecordSessionArgs) (model.Response, *model.AppError) {
+	c.name = args.Name
+
+	return model.CallResponseOK, nil
+}
+
+func (c *recordCall) RecordFile(_ context.Context, name, _ string, _, _, _ int) (model.Response, *model.AppError) {
+	c.name = name
+
+	return model.CallResponseOK, nil
+}
+
+func TestRecordNames(t *testing.T) {
+	r := &Router{}
+
+	tests := []struct {
+		name   string
+		record func(ctx context.Context, call model.Call) *model.AppError
+		want   string
+	}{
+		{
+			name: "session default",
+			record: func(ctx context.Context, call model.Call) *model.AppError {
+				_, err := r.recordSession(ctx, &flow.Flow{}, call, map[string]any{})
+
+				return err
+			},
+			want: "946684800_${caller_id_number}_${destination_number}",
+		},
+		{
+			name:   "all calls",
+			record: r.startRecordAllCalls,
+			want:   "946684800_${caller_id_number}_${destination_number}_auto",
+		},
+		{
+			name: "file default",
+			record: func(ctx context.Context, call model.Call) *model.AppError {
+				_, err := r.recordFile(ctx, &flow.Flow{}, call, map[string]any{})
+
+				return err
+			},
+			want: "recordFile_946684800",
+		},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			// synctest starts the clock at 2000-01-01 00:00:00 UTC.
+			synctest.Test(t, func(t *testing.T) {
+				call := &recordCall{}
+
+				if err := tc.record(t.Context(), call); err != nil {
+					t.Fatal(err)
+				}
+
+				if call.name != tc.want {
+					t.Fatalf("name = %q, want %q", call.name, tc.want)
+				}
+			})
+		})
+	}
+}
 
 func TestRecordSessionArgToRequest(t *testing.T) {
 	tests := []struct {

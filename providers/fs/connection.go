@@ -8,6 +8,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"time"
 
 	uuid "github.com/satori/go.uuid"
 	"github.com/tidwall/gjson"
@@ -424,7 +425,7 @@ func (c *Connection) Close() *model.AppError {
 
 func (c *Connection) Get(key string) (string, bool) {
 	if key == "strepoch()" {
-		return "${" + key + "}", true
+		return strconv.FormatInt(time.Now().Unix(), 10), true
 	}
 
 	idx := strings.Index(key, ".")
