@@ -481,12 +481,7 @@ func (c *Connection) setDisconnectedVariables(vars model.Variables) (model.Respo
 }
 
 func (c *Connection) setChannelVariables(ctx context.Context, pref string, vars model.Variables) (model.Response, *model.AppError) {
-	str := "^^"
-	for k, v := range vars {
-		str += fmt.Sprintf(`~'%s%s'=%v`, pref, k, model.EscapeMultiset(fmt.Sprintf("%v", v)))
-	}
-
-	return c.executeWithContext(ctx, "multiset", str)
+	return c.executeWithContext(ctx, "multiset", multisetArg(pref, vars))
 }
 
 func (c *Connection) setInternal(ctx context.Context, vars model.Variables) (model.Response, *model.AppError) {
@@ -672,6 +667,7 @@ func (c *Connection) HangupCause() string {
 	return c.hangupCause
 }
 
+// executeWithContext runs app. FreeSWITCH fills in the variables of args only when it is a template.
 func (c *Connection) executeWithContext(ctx context.Context, app string, args any) (model.Response, *model.AppError) {
 	if c.Stopped() {
 		return nil, errExecuteAfterHangup
@@ -696,7 +692,7 @@ func (c *Connection) executeWithContext(ctx context.Context, app string, args an
 	_, err = c.connection.SendMsg(eventsocket.MSG{
 		"call-command":     "execute",
 		"execute-app-name": app,
-		"execute-app-arg":  fmt.Sprintf("%v", args),
+		"execute-app-arg":  variableValue(args),
 		"event-lock":       "false",
 		"Event-UUID":       guid.String(),
 	}, "", "")
@@ -716,7 +712,7 @@ func (c *Connection) executeLoop(app, args string) *model.AppError {
 	_, err := c.connection.SendMsg(eventsocket.MSG{
 		"call-command":     "execute",
 		"execute-app-name": app,
-		"execute-app-arg":  fmt.Sprintf("%v", args),
+		"execute-app-arg":  variableValue(args),
 		"event-lock":       "true",
 		"loop":             "-1",
 	}, "", "")

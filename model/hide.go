@@ -2,6 +2,7 @@ package model
 
 import (
 	"encoding/json"
+	"regexp"
 	"strings"
 	"unicode/utf8"
 
@@ -11,6 +12,9 @@ import (
 
 // minHiddenText is the length from which a string in a JSON document is hidden under any name.
 const minHiddenText = 8
+
+// variableReference matches the start of ${name}.
+var variableReference = regexp.MustCompile(`\$([\\']*\{)`)
 
 // Hide masks a secret value in the logs of c. name goes to the record about a value too short to hide.
 func Hide(c Connection, name, value string) {
@@ -49,8 +53,19 @@ func hiddenForms(value string) []string {
 
 		forms = append(forms, text)
 
+		clean := CleanVariable(text)
+		if clean != text {
+			forms = append(forms, clean)
+		}
+
 		if strings.ContainsAny(text, "'~") {
-			forms = append(forms, EscapeMultiset(text), UrlEncoded(text))
+			forms = append(forms, UrlEncoded(text))
+		}
+
+		for _, form := range []string{EscapeMultisetValue(clean), EscapeBridgeVariable(text), EscapeEndpointVariable(text)} {
+			if form != text && form != clean {
+				forms = append(forms, form)
+			}
 		}
 	}
 
@@ -76,21 +91,7 @@ func secretStrings(texts []string, v any, secret bool) []string {
 	return texts
 }
 
-// EscapeMultiset escapes a value for the multiset application of FreeSWITCH.
-func EscapeMultiset(src string) string {
-	res := ""
-	s := []rune(src)
-	l := len(s)
-
-	for i := 0; i < l; i++ {
-		if s[i] == '~' && i > 0 && s[i-1] != '\\' {
-			res += `\` + string(s[i])
-		} else if s[i] == '\'' && i > 0 && s[i-1] != '\\' {
-			res += `\\` + string(s[i])
-		} else {
-			res += string(s[i])
-		}
-	}
-
-	return res
+// CleanVariable replaces $ with % in every ${name} of src, like switch_var_clean_string in FreeSWITCH.
+func CleanVariable(src string) string {
+	return variableReference.ReplaceAllString(src, "%$1")
 }

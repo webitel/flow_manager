@@ -36,17 +36,17 @@ select e.idx, res.id, res.name, coalesce(e.endpoint->>'type', '') as type_name, 
 from endpoints e
  left join lateral (
      select u.id::int8 as id, coalesce(u.name, u.username)::varchar as name, coalesce(x.d, uss.dnd) dnd, u.extension as destination,
-		('{' || concat_ws(',',
-            E'sip_h_X-Webitel-Direction=internal',
-            E'sip_h_X-Webitel-User-Id=' || u.id,
-            E'sip_h_X-Webitel-Domain-Id=' || u.dc,
+		array_remove(array[
+            'sip_h_X-Webitel-Direction=internal',
+            'sip_h_X-Webitel-User-Id=' || u.id,
+            'sip_h_X-Webitel-Domain-Id=' || u.dc,
 
-            E'effective_callee_id_name=''' || coalesce(u.name, u.username) || '''',
-            E'effective_callee_id_number=' || coalesce(u.extension, '') || '',
+            'effective_callee_id_name=' || coalesce(u.name, u.username),
+            'effective_callee_id_number=' || coalesce(u.extension, ''),
 
-            case when json_typeof(push.config->'apns') = 'array' then 'wbt_push_apn=''' || (array_to_string(array(SELECT json_array_elements_text(push.config->'apns')), '::')) || '''' end,
-            case when json_typeof(push.config->'fcm') = 'array' then 'wbt_push_fcm=''' || (array_to_string(array(SELECT json_array_elements_text(push.config->'fcm')), '::')) || '''' end
-           ) || '}')::text[] as variables,
+            case when json_typeof(push.config->'apns') = 'array' then 'wbt_push_apn=' || array_to_string(array(SELECT json_array_elements_text(push.config->'apns')), '::') end,
+            case when json_typeof(push.config->'fcm') = 'array' then 'wbt_push_fcm=' || array_to_string(array(SELECT json_array_elements_text(push.config->'fcm')), '::') end
+           ]::text[], null) as variables,
 		   push.config notnull as has_push
      from directory.wbt_user u
 		left join directory.wbt_user_status uss on uss.user_id = u.id

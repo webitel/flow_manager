@@ -575,8 +575,6 @@ type Call interface {
 	Playback(ctx context.Context, files []*PlaybackFile) (Response, *AppError)
 	Say(ctx context.Context, val string) (Response, *AppError)
 	PlaybackAndGetDigits(ctx context.Context, files []*PlaybackFile, params *PlaybackDigits) (Response, *AppError)
-	PlaybackUrl(ctx context.Context, url string) (Response, *AppError)
-	PlaybackUrlAndGetDigits(ctx context.Context, fileString string, params *PlaybackDigits) (Response, *AppError)
 	PushSpeechMessage(msg SpeechMessage)
 	SpeechMessages(limit int) []SpeechMessage
 

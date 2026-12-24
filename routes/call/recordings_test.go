@@ -12,10 +12,17 @@ import (
 type recordCall struct {
 	model.Call
 
+	vars map[string]string
 	name string
 }
 
 func (c *recordCall) IVRQueueId() *int { return nil }
+
+func (c *recordCall) Get(name string) (string, bool) {
+	v, ok := c.vars[name]
+
+	return v, ok
+}
 
 func (c *recordCall) RecordSession(_ context.Context, args *model.RecordSessionArgs) (model.Response, *model.AppError) {
 	c.name = args.Name
@@ -44,12 +51,12 @@ func TestRecordNames(t *testing.T) {
 
 				return err
 			},
-			want: "946684800_${caller_id_number}_${destination_number}",
+			want: "946684800_%2B380441234567_100",
 		},
 		{
 			name:   "all calls",
 			record: r.startRecordAllCalls,
-			want:   "946684800_${caller_id_number}_${destination_number}_auto",
+			want:   "946684800_%2B380441234567_100_auto",
 		},
 		{
 			name: "file default",
@@ -66,7 +73,10 @@ func TestRecordNames(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			// synctest starts the clock at 2000-01-01 00:00:00 UTC.
 			synctest.Test(t, func(t *testing.T) {
-				call := &recordCall{}
+				call := &recordCall{vars: map[string]string{
+					"caller_id_number":   "+380441234567",
+					"destination_number": "100",
+				}}
 
 				if err := tc.record(t.Context(), call); err != nil {
 					t.Fatal(err)
@@ -148,7 +158,7 @@ func TestRecordSessionArgToRequest(t *testing.T) {
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
 			arg := tc.in
-			arg.Normalize()
+			arg.Normalize(&recordCall{})
 
 			if arg.Type != tc.wantType {
 				t.Fatalf("Type = %q, want %q", arg.Type, tc.wantType)

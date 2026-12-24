@@ -43,5 +43,5 @@ func (r *Router) park(ctx context.Context, scope *flow.Flow, call model.Call, ar
 		toLot = call.ParseText(lots[1])
 	}
 
-	return call.Park(ctx, name, call.ParseText(auto) == "in", fromLot, toLot)
+	return call.Park(ctx, call.ParseText(name), call.ParseText(auto) == "in", fromLot, toLot)
 }

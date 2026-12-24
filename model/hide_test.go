@@ -13,7 +13,10 @@ func TestHiddenForms(t *testing.T) {
 	}{
 		{"empty", "", nil},
 		{"plain", "Qwerty9f8e7d", []string{"Qwerty9f8e7d"}},
-		{"escaped in multiset and by uri()", "Qw'e~rty", []string{"Qw'e~rty", `Qw\\'e\~rty`, "Qw%27e~rty"}},
+		{"escaped in applications and by uri()", "Qw'e~rty", []string{
+			"Qw'e~rty", "Qw%27e~rty", EscapeMultisetValue("Qw'e~rty"), EscapeBridgeVariable("Qw'e~rty"), EscapeEndpointVariable("Qw'e~rty"),
+		}},
+		{"variable reference", "Qw${rty}", []string{"Qw${rty}", "Qw%{rty}"}},
 		{"JSON object", `{"status":"ok","user":"operator-1"}`, []string{"operator-1"}},
 		{"short string under a secret name", `{"password":"x1y2","port":5060}`, []string{"x1y2"}},
 		{"secret name above the string", `{"credentials":{"key":["x1y2"]}}`, []string{"x1y2"}},

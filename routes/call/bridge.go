@@ -57,6 +57,14 @@ func (r *Router) bridge(ctx context.Context, scope *flow.Flow, call model.Call, 
 	}
 
 	codecs, _ := getArrayStringFromMap("codecs", props)
+	for i := range codecs {
+		codecs[i] = call.ParseText(codecs[i])
+	}
+
+	vars, err := r.bridgeVariables(scope, call, props)
+	if err != nil {
+		return model.CallResponseError, err
+	}
 
 	var e []*model.Endpoint
 	e, err = getRemoteEndpoints(ctx, r, call, endpoints)
@@ -77,21 +85,6 @@ func (r *Router) bridge(ctx context.Context, scope *flow.Flow, call model.Call, 
 				}
 			}
 		}()
-	}
-
-	var vars = make(map[string]string)
-	vars[model.CallVariableSchemaIds] = strconv.Itoa(scope.SchemaId())
-	if sendOnAnswer, ok := props["sendOnAnswer"].(string); ok {
-		vars["execute_on_answer"] = "send_dtmf " + strings.Replace(sendOnAnswer, "'", "", -1)
-	}
-
-	if glob, ok := props["parameters"].(map[string]interface{}); ok && len(glob) > 0 {
-		for k, v := range glob {
-			vars[k] = fmt.Sprintf("%v", v)
-			if redact.IsSecretName(k) {
-				model.Hide(call, k, call.ParseText(vars[k])) // FreeSWITCH expands the variables itself
-			}
-		}
 	}
 
 	pickup := getStringValueFromMap("pickup", props, "")
@@ -123,6 +116,35 @@ func (r *Router) bridge(ctx context.Context, scope *flow.Flow, call model.Call, 
 	}
 
 	return model.CallResponseOK, nil
+}
+
+// bridgeVariables returns the variables for all endpoints of a bridge.
+func (r *Router) bridgeVariables(scope *flow.Flow, call model.Call, props map[string]any) (map[string]string, *model.AppError) {
+	vars := map[string]string{
+		model.CallVariableSchemaIds: strconv.Itoa(scope.SchemaId()),
+	}
+
+	if sendOnAnswer, ok := props["sendOnAnswer"].(string); ok {
+		vars["execute_on_answer"] = "send_dtmf " + strings.ReplaceAll(call.ParseText(sendOnAnswer), "'", "")
+	}
+
+	if _, ok := props["parameters"].(map[string]any); !ok {
+		return vars, nil
+	}
+
+	var parameters model.Variables
+	if err := r.Decode(scope, props["parameters"], &parameters); err != nil {
+		return nil, err
+	}
+
+	for k, v := range parameters {
+		vars[k] = fmt.Sprintf("%v", v)
+		if redact.IsSecretName(k) {
+			model.Hide(call, k, vars[k])
+		}
+	}
+
+	return vars, nil
 }
 
 func getRemoteEndpoints(ctx context.Context, r *Router, call model.Call, endpoints model.Applications) ([]*model.Endpoint, *model.AppError) {
@@ -222,11 +244,11 @@ func resolveImEndpoint(ctx context.Context, r *Router, call model.Call, e *model
 	e.Variables = append(e.Variables,
 		"sip_h_X-Webitel-Direction=internal",
 		fmt.Sprintf("sip_h_X-Webitel-Domain-Id=%d", call.DomainId()),
-		fmt.Sprintf("effective_callee_id_name='%s'", name),
-		fmt.Sprintf("effective_callee_id_number=%s", contact.Id),
+		"effective_callee_id_name="+name,
+		"effective_callee_id_number="+contact.Id,
 	)
 	for k, v := range contact.Variables {
-		e.Variables = append(e.Variables, fmt.Sprintf("%s='%s'", k, v))
+		e.Variables = append(e.Variables, k+"="+v)
 	}
 }
 
@@ -237,11 +259,40 @@ func replaceBridgeRequest(c model.Connection, arr interface{}) (model.Applicatio
 		return nil, model.NewAppError("Bridge", "call.bridge.valid.endpoints", nil, "bad arguments", http.StatusBadRequest)
 	}
 
-	if err = json.Unmarshal([]byte(c.ParseText(string(data))), &res); err != nil {
+	if err = json.Unmarshal(data, &res); err != nil {
 		return nil, model.NewAppError("Bridge", "call.bridge.valid.endpoints", nil, "bad arguments", http.StatusBadRequest)
 	}
 
+	for i, endpoint := range res {
+		res[i] = parseMap(c, endpoint)
+	}
+
 	return res, nil
+}
+
+// parseTexts fills the variables in every string of v, a decoded JSON value.
+func parseTexts(c model.Connection, v any) any {
+	switch v := v.(type) {
+	case string:
+		return c.ParseText(v)
+	case []any:
+		for i := range v {
+			v[i] = parseTexts(c, v[i])
+		}
+	case map[string]any:
+		return parseMap(c, v)
+	}
+
+	return v
+}
+
+func parseMap(c model.Connection, src map[string]any) map[string]any {
+	res := make(map[string]any, len(src))
+	for name, v := range src {
+		res[c.ParseText(name)] = parseTexts(c, v)
+	}
+
+	return res
 }
 
 func getArrayStringFromMap(name string, params map[string]interface{}) (res []string, ok bool) {
@@ -268,7 +319,7 @@ func getArrayStringFromMap(name string, params map[string]interface{}) (res []st
 func getVars(src model.ApplicationObject, res pq.StringArray) pq.StringArray {
 	if v, ok := src["parameters"].(map[string]interface{}); ok {
 		for k, vv := range v {
-			res = append(res, fmt.Sprintf("'%s'='%s'", k, vv))
+			res = append(res, fmt.Sprintf("%s=%v", k, vv))
 		}
 	}
 
@@ -278,9 +329,8 @@ func getVars(src model.ApplicationObject, res pq.StringArray) pq.StringArray {
 // hideSecrets hides the values of variables, a list of name=value, with secret names in the logs of call.
 func hideSecrets(call model.Call, variables []string) {
 	for _, v := range variables {
-		name, value, _ := strings.Cut(v, "=")
-		if name = strings.Trim(name, "'"); redact.IsSecretName(name) {
-			model.Hide(call, name, strings.Trim(value, "'"))
+		if name, value, _ := strings.Cut(v, "="); redact.IsSecretName(name) {
+			model.Hide(call, name, value)
 		}
 	}
 }

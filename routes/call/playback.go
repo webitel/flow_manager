@@ -110,9 +110,7 @@ func googleStt(ctx context.Context, call model.Call, argv model.PlaybackArgs) *m
 		return err
 	}
 
-	setSttVar(ctx, argv.GetSpeech.SetVar, call)
-
-	return nil
+	return setSttVar(ctx, argv.GetSpeech.SetVar, call)
 }
 
 func (r *Router) Playback(ctx context.Context, scope *flow.Flow, call model.Call, args interface{}) (model.Response, *model.AppError) {
