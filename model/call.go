@@ -51,6 +51,7 @@ const (
 	CallEndpointTypeUser        = "user"
 	CallEndpointTypeGateway     = "gateway"
 	CallEndpointTypeDestination = "dest"
+	CallEndpointTypeIM          = "im"
 )
 
 const (
@@ -536,7 +537,6 @@ type Call interface {
 	SetDomainName(name string)
 	SetSchemaId(id int) *AppError
 	DomainName() string
-	Dump()
 	IVRQueueId() *int
 	TransferSchemaId() *int
 	MobileSchemaId() *int

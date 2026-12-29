@@ -75,7 +75,16 @@ func (c *Connection) ParseText(text string, ops ...model.ParseOption) string {
 }
 
 func (c *Connection) Result(result interface{}) {
-	c.result <- result
+	if c.result == nil {
+		c.log.Warn("result is ignored, nobody waits for it: check the schema for confirm, cancel, success, abandoned or retry")
+
+		return
+	}
+
+	select {
+	case c.result <- result:
+	case <-c.ctx.Done():
+	}
 }
 
 func (c *Connection) Id() string {

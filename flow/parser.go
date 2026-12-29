@@ -87,7 +87,7 @@ func (f *Flow) parseGlobalVariables(text string) string {
 	text = compileVarsGlobal.ReplaceAllStringFunc(text, func(varName string) (out string) {
 		r := compileVarsGlobal.FindStringSubmatch(varName)
 		if len(r) > 0 {
-			out = f.router.GlobalVariable(f.Connection.DomainId(), r[1])
+			out = f.router.GlobalVariable(f.Connection, r[1])
 		}
 
 		return

@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"net/url"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -129,8 +130,12 @@ func (c *Connection) Bridge(ctx context.Context, call model.Call, strategy strin
 		dialString += ",absolute_codec_string='" + strings.Join(codecs, ",") + "'"
 	}
 
-	if len(c.exportVariables) > 0 {
-		for _, v := range c.exportVariables {
+	c.RLock()
+	exportVariables := slices.Clone(c.exportVariables)
+	c.RUnlock()
+
+	if len(exportVariables) > 0 {
+		for _, v := range exportVariables {
 			if val, ok := c.Get(v); ok {
 				dialString += fmt.Sprintf(",'%s%s'='%s'", exportedPrefix, v, val)
 			}
@@ -174,12 +179,13 @@ func (c *Connection) Bridge(ctx context.Context, call model.Call, strategy strin
 				end = append(end, fmt.Sprintf("[%s]sofia/sip/%s@%s", e.ToStringVariables(), *e.Destination, call.DomainName()))
 			}
 		case "im":
-			if e == nil || e.Destination == nil {
+			if e != nil && e.HangupCause != "" {
+				end = append(end, "error/"+e.HangupCause)
+			} else if e == nil || e.Destination == nil {
 				end = append(end, "error/UNALLOCATED_NUMBER")
-			} else if e.Dnd != nil && *e.Dnd {
-				end = append(end, "error/USER_BUSY")
 			} else {
-				end = append(end, fmt.Sprintf("[%s]sofia/sip/%s@%s", e.ToStringVariables(), *e.Destination, call.DomainName()))
+				// destination is resolved SIP AOR: user@realm
+				end = append(end, fmt.Sprintf("[%s]sofia/sip/%s", e.ToStringVariables(), *e.Destination))
 			}
 		}
 	}
@@ -216,7 +222,9 @@ func (c *Connection) Export(ctx context.Context, vars []string) (model.Response,
 
 		exp[exportedPrefix+v], _ = c.Get(v)
 
+		c.Lock()
 		c.exportVariables = append(c.exportVariables, v)
+		c.Unlock()
 	}
 
 	if len(exp) > 0 {

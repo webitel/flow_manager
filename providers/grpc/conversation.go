@@ -527,7 +527,7 @@ func (c *conversation) Bridge(ctx context.Context, userId int64, timeout int) *m
 		}
 	}
 
-	res, err := c.client.api.InviteToConversation(ctx, &proto.InviteToConversationRequest{
+	_, err := c.client.api.InviteToConversation(ctx, &proto.InviteToConversationRequest{
 		User: &proto.User{
 			UserId:   userId,
 			Type:     "webitel",
@@ -543,8 +543,6 @@ func (c *conversation) Bridge(ctx context.Context, userId int64, timeout int) *m
 	}
 
 	<-c.chBridge
-
-	fmt.Println(res.InviteId)
 
 	return nil
 }

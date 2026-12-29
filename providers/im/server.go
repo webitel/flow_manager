@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/tls"
 	"fmt"
+	"net/http"
 	"strconv"
 	"sync"
 	"time"
@@ -34,7 +35,8 @@ type SessionStore interface {
 	Consumed(id, kind string, at int64) (bool, error)
 	PruneConsumed(olderThan time.Duration) error
 	RemoveByThread(threadID string) error
-	RemoveAll(appID string) error
+	RemoveAll(appID string) ([]*model.ReportFlowLost, *model.AppError)
+	UpdateConversationID(ctx context.Context, id, conversationID, appID string) *model.AppError
 }
 
 type server struct {
@@ -82,20 +84,44 @@ func NewServer(id, consulAddr string, receiver <-chan any, log *wlog.Logger, t *
 func (s *server) Name() string { return "IM" }
 
 func (s *server) Start() *model.AppError {
+	var appErr *model.AppError
 	s.startOnce.Do(func() {
-		err := s.client.Start()
-		if err != nil {
-			panic(err)
+		if err := s.client.Start(); err != nil {
+			appErr = model.NewAppError(
+				"IM",
+				"im.server.start.client",
+				nil,
+				err.Error(),
+				http.StatusFailedDependency,
+			)
+
+			return
 		}
 
-		err = s.sessionStore.RemoveAll(s.id)
-		if err != nil {
-			panic(err)
+		ctx, cancel := context.WithTimeout(context.Background(), time.Second*7)
+		defer cancel()
+
+		if err := s.cleanupSessions(ctx); err != nil {
+			s.log.Warn("cleaning sessions from previous start", wlog.Err(err))
 		}
 
 		go s.pruneConsumedRecords()
 		go s.listen()
 	})
+
+	return appErr
+}
+
+func (s *server) cleanupSessions(ctx context.Context) *model.AppError {
+	sessions, err := s.sessionStore.RemoveAll(s.id)
+	if err != nil {
+		return err
+	}
+
+	if err := s.client.BatchReportFlowLost(ctx, sessions); err != nil {
+		return err
+	}
+
 	return nil
 }
 
@@ -120,12 +146,16 @@ func (s *server) pruneConsumedRecords() {
 
 func (s *server) Stop() {
 	close(s.didFinishListen)
+
+	ctx, cancel := context.WithTimeout(context.Background(), time.Second*7)
+	defer cancel()
+
+	if err := s.cleanupSessions(ctx); err != nil {
+		s.log.Warn("cleaning up sessions on stop", wlog.Err(err))
+	}
+
 	s.client.Stop()
 
-	err := s.sessionStore.RemoveAll(s.id)
-	if err != nil {
-		s.log.Error("failed to remove session store", wlog.Err(err))
-	}
 	<-s.stopped
 }
 

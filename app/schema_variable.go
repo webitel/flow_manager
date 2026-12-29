@@ -14,23 +14,33 @@ import (
 var variableGroup singleflight.Group
 var variableCache model.ObjectCache
 
+type schemaVariable struct {
+	value     string
+	encrypted bool
+}
+
 func init() {
 	variableCache = model.NewLruWithParams(10000, "variable", 10, "")
 }
 
-func (f *FlowManager) SchemaVariable(ctx context.Context, domainId int64, name string) string {
+// SchemaVariable returns the value of a global variable. An encrypted one is hidden in the logs of conn.
+func (f *FlowManager) SchemaVariable(ctx context.Context, conn model.Connection, name string) string {
+	domainId := conn.DomainId()
 	key := fmt.Sprintf("%d-%s", domainId, name)
 
 	v, ok := variableCache.Get(key)
-	if ok {
-		return v.(string)
+	if !ok {
+		v, _, _ = variableGroup.Do(key, func() (any, error) {
+			return f.schemaVariable(key, domainId, name), nil
+		})
 	}
 
-	v, _, _ = variableGroup.Do(key, func() (interface{}, error) {
-		return f.schemaVariable(key, domainId, name), nil
-	})
+	sv, _ := v.(schemaVariable)
+	if sv.encrypted {
+		model.Hide(conn, name, sv.value)
+	}
 
-	return v.(string)
+	return sv.value
 }
 
 func (f *FlowManager) SetSchemaVariable(ctx context.Context, domainId int64, vars map[string]*model.SchemaVariable) *model.AppError {
@@ -61,24 +71,24 @@ func (f *FlowManager) SetSchemaVariable(ctx context.Context, domainId int64, var
 	return nil
 }
 
-func (f *FlowManager) schemaVariable(key string, domainId int64, name string) string {
+func (f *FlowManager) schemaVariable(key string, domainId int64, name string) schemaVariable {
 	sb, err := f.Store.Schema().GetVariable(domainId, name)
 	if err != nil {
 		wlog.Error(fmt.Sprintf("get schema variable error: %s", err.Error()))
-		return ""
+		return schemaVariable{}
 	}
 
 	if sb.Encrypt {
 		b, err2 := f.cert.DecryptBytes(sb.Value)
 		if err2 != nil {
 			wlog.Error(fmt.Sprintf("decrypt schema variable error: %s", err2.Error()))
-			return ""
+			return schemaVariable{}
 		}
-		val := removeQuote(b)
+		val := schemaVariable{value: removeQuote(b), encrypted: true}
 		variableCache.AddWithDefaultExpires(key, val)
 		return val
 	} else {
-		val := removeQuote(sb.Value)
+		val := schemaVariable{value: removeQuote(sb.Value)}
 		variableCache.AddWithDefaultExpires(key, val)
 		return val
 	}

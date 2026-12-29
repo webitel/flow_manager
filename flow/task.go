@@ -6,7 +6,6 @@ import (
 
 	"github.com/webitel/flow_manager/gen/cc"
 	"github.com/webitel/flow_manager/model"
-	"github.com/webitel/wlog"
 )
 
 type JoinAgentToTaskArgs struct {
@@ -95,7 +94,7 @@ func (r *router) joinAgentToTask(ctx context.Context, scope *Flow, c model.Conne
 	res, err := r.fm.TaskJoinToAgent(ctx, req)
 
 	if err != nil {
-		wlog.Error(err.Error())
+		scope.log.Error(err.Error())
 		return model.CallResponseOK, nil
 	}
 
@@ -106,7 +105,7 @@ func (r *router) joinAgentToTask(ctx context.Context, scope *Flow, c model.Conne
 		if err == io.EOF {
 			break
 		} else if err != nil {
-			wlog.Error(err.Error())
+			scope.log.Error(err.Error())
 			return model.CallResponseError, nil
 		}
 

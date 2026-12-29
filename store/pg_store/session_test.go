@@ -294,7 +294,7 @@ func TestSQLSessionStore_RemoveAllKeepsRecords(t *testing.T) {
 		t.Fatalf("Release: %v", err)
 	}
 
-	if err := s.RemoveAll("fm-a"); err != nil {
+	if _, err := s.RemoveAll("fm-a"); err != nil {
 		t.Fatalf("RemoveAll: %v", err)
 	}
 
