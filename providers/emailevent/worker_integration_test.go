@@ -78,6 +78,10 @@ func TestWorkerRecordsLaunch(t *testing.T) {
 	if err != nil {
 		t.Fatalf("read accepted_by migration: %v", err)
 	}
+	route, err := os.ReadFile(filepath.Join(filepath.Dir(migration), "email_route.sql"))
+	if err != nil {
+		t.Fatalf("read route migration: %v", err)
+	}
 	db := tempDatabase(t, dsn)
 	if _, err := db.Exec(`create schema flow`); err != nil {
 		t.Fatalf("create schema: %v", err)
@@ -87,6 +91,9 @@ func TestWorkerRecordsLaunch(t *testing.T) {
 	}
 	if _, err := db.Exec(string(upgrade)); err != nil {
 		t.Fatalf("add accepted_by: %v", err)
+	}
+	if _, err := db.Exec(string(route)); err != nil {
+		t.Fatalf("add route: %v", err)
 	}
 
 	st := sqlstore.NewSqlEmailEventStore(masterOnly{db: &gorp.DbMap{Db: db, Dialect: &sqlstore.PostgresJSONDialect{}}})

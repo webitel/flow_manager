@@ -82,9 +82,13 @@ func emailEventStore(t *testing.T) (*SqlEmailEventStore, *sql.DB) {
 	if err != nil {
 		t.Fatalf("read accepted_by migration: %v", err)
 	}
+	route, err := os.ReadFile(filepath.Join(filepath.Dir(migration), "email_route.sql"))
+	if err != nil {
+		t.Fatalf("read route migration: %v", err)
+	}
 
 	db := tempDatabase(t, dsn)
-	for _, query := range []string{`create schema flow`, string(ddl), string(upgrade)} {
+	for _, query := range []string{`create schema flow`, string(ddl), string(upgrade), string(route)} {
 		if _, err := db.Exec(query); err != nil {
 			t.Fatalf("prepare database: %v", err)
 		}

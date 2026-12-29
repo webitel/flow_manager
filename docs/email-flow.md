@@ -16,6 +16,9 @@ New variables: `email_event_id`, `email_profile_id`, `email_thread_id`,
 `email_message_id`, `body_truncated`, and `from_truncated`,
 `sender_truncated`, `reply_to_truncated`, `to_truncated`, `cc_truncated` and
 `attachments_truncated` (`true` when email-service cut the list).
+`cc_wakeup_result` is the result of waking the Thread up, and
+`cc_fallback_queue_id` the queue the email joins when the Flow chooses none; it
+is empty when there is no such queue.
 An undefined variable in these event Flows expands to `""`, not `"<nil>"`.
 
 There is no `body_html`. The `reply` application returns an error, and the
@@ -52,6 +55,42 @@ IMAP path, fail the application. A failed join sets
 `cc_join_error` to its ID, such as `email.join_queue.queue_disabled` or
 `email.join_queue.queue_type` for a disabled queue or a queue of another type;
 a successful join clears it.
+
+## Routing a reopened Thread
+
+When `call_center` finds no active attempt of the Thread (`cc_wakeup_result` is
+`not_active`), the Flow has `email_route_timeout` to call `joinQueue`, counted
+from the wake-up. Call it as early as possible: what counts is the intent
+`joinQueue` records before it calls `call_center`, not the end of the Flow.
+
+- An intent recorded before the deadline is kept: if the join fails with an
+  unclear error or `flow_manager` stops, the route watcher repeats it into the
+  same queue with the same priority, Sticky agent and Extra permission, without
+  a new lookup. A repeated `joinQueue` into that queue keeps the first intent and
+  repeats no agent lookup; a queue given only by `queue.name` is looked up to
+  compare it with the queue of the intent.
+- Without an intent, the watcher joins the queue of the last finished attempt
+  of the Thread (`cc_fallback_queue_id`) with priority 0, without Sticky and
+  Extra; the Inbox keeps these values until the Flow records its intent and
+  again after a join the queue rejects. Without such a queue, or when the queue
+  is gone or disabled, the email stays without a queue (`unrouted`).
+- A `joinQueue` after the deadline or after the fallback join fails with
+  `email_route.window_closed` and does not call `call_center`. A second
+  `joinQueue` to another queue while the first one runs fails with
+  `email_route.queue_conflict`; repeating the same queue, or any `joinQueue`
+  after the Flow's own route, answers with the active attempt of the Thread, or
+  a new one if that attempt has already ended. These
+  repeats and `window_closed` are decided by the stored route before any agent
+  lookup.
+- An event without `flow_id` is routed by the watcher at once.
+- Both joins of the watcher send the normalized initial From of the event, kept
+  at wake-up, so the address history and `lastBridged` cover them too.
+
+A retried event, for example after `flow_manager` stopped, starts its Flow again
+only while the deadline is not over and no queue was chosen. Steps after the
+join of an interrupted Flow are not repeated, and a Flow that could not start
+within `email_route_timeout` does not run for that email at all, auto-replies
+included.
 
 ## postpone and resume
 
