@@ -76,7 +76,12 @@ func (f *FlowManager) SetSchemaVariable(ctx context.Context, domainId int64, var
 func (f *FlowManager) loadSchemaVariable(key string, domainID int64, name string) schemaVariable {
 	sb, err := f.Store.Schema().GetVariable(domainID, name)
 	if err != nil {
-		wlog.Error("getting schema variable from store", wlog.Err(err), wlog.String("name", name))
+		wlog.Error(
+			"getting schema variable from store",
+			wlog.Err(err),
+			wlog.String("name", name),
+			wlog.Int64("domain_id", domainID),
+		)
 
 		return schemaVariable{}
 	}
@@ -85,7 +90,12 @@ func (f *FlowManager) loadSchemaVariable(key string, domainID int64, name string
 	if sb.Encrypt {
 		raw, err := f.cert.DecryptBytes(sb.Value)
 		if err != nil {
-			wlog.Error("decrypting schema variable", wlog.Err(err), wlog.String("name", name))
+			wlog.Error(
+				"decrypting schema variable",
+				wlog.Err(err),
+				wlog.String("name", name),
+				wlog.Int64("domain_id", domainID),
+			)
 
 			return schemaVariable{}
 		}

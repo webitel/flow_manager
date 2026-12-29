@@ -1,6 +1,7 @@
 package flow
 
 import (
+	"encoding/json"
 	"fmt"
 	"slices"
 	"strconv"
@@ -306,6 +307,19 @@ func (i *Flow) setInterrupted(req *ApplicationRequest) {
 	i.Lock()
 	i.interrupted = req
 	i.Unlock()
+}
+
+func (f *Flow) parseGlobalVariablesJSON(raw string) string {
+	return compileVarsGlobal.ReplaceAllStringFunc(raw, func(match string) string {
+		name := compileVarsGlobal.FindStringSubmatch(match)[1]
+
+		quoted, err := json.Marshal(f.router.GlobalVariable(f.Connection, name))
+		if err != nil {
+			return ""
+		}
+
+		return string(quoted[1 : len(quoted)-1])
+	})
 }
 
 // RepeatInterrupted rewinds to the request cut off by a cancelled run if it is one of names.

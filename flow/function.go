@@ -2,8 +2,9 @@ package flow
 
 import (
 	"fmt"
-	"github.com/webitel/flow_manager/model"
 	"net/http"
+
+	"github.com/webitel/flow_manager/model"
 )
 
 func (i *Flow) addFunction(args interface{}) *model.AppError {
