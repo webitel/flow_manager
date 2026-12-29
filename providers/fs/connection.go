@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"net/http"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -267,10 +268,6 @@ func (c *Connection) DialPlan() string {
 	return c.dialPlan
 }
 
-func (c *Connection) Dump() {
-	c.lastEvent.PrettyPrint()
-}
-
 func (c *Connection) IsOriginateRequest() bool {
 	return c.originateRequest
 }
@@ -310,7 +307,6 @@ func (c *Connection) setCallInfo(dump *eventsocket.Event) {
 		c.initDestination(dump)
 	}
 	c.initDestination(dump)
-	// dump.PrettyPrint()
 
 	c.from = &model.CallEndpoint{}
 
@@ -357,7 +353,7 @@ func (c *Connection) setCallInfo(dump *eventsocket.Event) {
 			Number: dump.Get("Caller-Orig-Caller-ID-Number"),
 		}
 	} else if c.origin == originIM {
-		c.from.Type = "im"
+		c.from.Type = model.CallEndpointTypeIM
 		c.from.Number = dump.Get("Caller-Caller-ID-Number")
 		c.from.Name = dump.Get("Caller-Caller-ID-Name")
 		c.webCall = "im" // TODO, fixme, need to check if this is correct, maybe we need to set webCall to "im" only if the call is from IM
@@ -418,12 +414,6 @@ func (c *Connection) InboundGatewayId() int {
 
 func (c *Connection) Direction() model.CallDirection {
 	return c.direction
-}
-
-func (c *Connection) PrintLastEvent() {
-	if c.lastEvent != nil {
-		c.lastEvent.PrettyPrint()
-	}
 }
 
 func (c *Connection) Close() *model.AppError {
@@ -489,28 +479,10 @@ func (c *Connection) setDisconnectedVariables(vars model.Variables) (model.Respo
 	return model.CallResponseOK, nil
 }
 
-func escapeFsMultiset(src string) string {
-	res := ""
-	s := []rune(src)
-	l := len(s)
-
-	for i := 0; i < l; i++ {
-		if s[i] == '~' && i > 0 && s[i-1] != '\\' {
-			res += `\` + string(s[i])
-		} else if s[i] == '\'' && i > 0 && s[i-1] != '\\' {
-			res += `\\` + string(s[i])
-		} else {
-			res += string(s[i])
-		}
-	}
-
-	return res
-}
-
 func (c *Connection) setChannelVariables(ctx context.Context, pref string, vars model.Variables) (model.Response, *model.AppError) {
 	str := "^^"
 	for k, v := range vars {
-		str += fmt.Sprintf(`~'%s%s'=%v`, pref, k, escapeFsMultiset(fmt.Sprintf("%v", v)))
+		str += fmt.Sprintf(`~'%s%s'=%v`, pref, k, model.EscapeMultiset(fmt.Sprintf("%v", v)))
 	}
 
 	return c.executeWithContext(ctx, "multiset", str)
@@ -559,11 +531,13 @@ func (c *Connection) ClearExportVariables() {
 
 func (c *Connection) DumpExportVariables() map[string]string {
 	c.RLock()
-	defer c.RUnlock()
+	vars := slices.Clone(c.exportVariables)
+	c.RUnlock()
 
 	res := make(map[string]string)
-	if len(c.exportVariables) > 0 {
-		for _, v := range c.exportVariables {
+
+	if len(vars) > 0 {
+		for _, v := range vars {
 			res[v], _ = c.Get(v)
 		}
 	}

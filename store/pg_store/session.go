@@ -188,13 +188,61 @@ where id like :Prefix`, map[string]any{
 	return nil
 }
 
-func (s *SQLSessionStore) RemoveAll(appID string) error {
-	_, err := s.GetMaster().Exec(`delete from flow.session
-where  app_id = :AppId`, map[string]any{
-		"AppId": appID,
-	})
-	if err != nil {
-		return model.NewAppError("SQLSessionStore.RemoveAll", "store.sql_session.app_error", nil, err.Error(), extractCodeFromErr(err))
+func (s *SQLSessionStore) RemoveAll(appID string) ([]*model.ReportFlowLost, *model.AppError) {
+	const stmt = `
+		with del as (
+		delete from "flow"."session" as "s"
+		where "s"."app_id" = :AppID
+		returning
+			split_part("s"."id", '.', 1)::text as "thread_id",
+			"s"."conversation_id"::text as "conversation_id",
+			"s"."member_id"::text as "member_id"
+		)
+		select
+			"d"."thread_id",
+			"d"."member_id",
+			"d"."conversation_id"
+		from "del" as "d"
+		where "d"."conversation_id" is not null
+			and "d"."member_id" is not null;
+	`
+
+	var lost []*model.ReportFlowLost
+	if _, err := s.GetMaster().Select(&lost, stmt, map[string]any{
+		"AppID": appID,
+	}); err != nil {
+		return nil, model.NewAppError(
+			"SQLSessionStore.RemoveAll",
+			"store.sql_session.app_error",
+			nil,
+			err.Error(),
+			extractCodeFromErr(err),
+		)
+	}
+
+	return lost, nil
+}
+
+func (s *SQLSessionStore) UpdateConversationID(ctx context.Context, id, conversationID, appID string) *model.AppError {
+	const stmt = `
+		update "flow"."session" as "s"
+		set "conversation_id" = coalesce(nullif(:ConversationID::text, ''), "s"."conversation_id"::text)::uuid
+		where "s"."id" = :ID
+			and "s"."app_id" = :AppID
+	`
+
+	if _, err := s.GetMaster().WithContext(ctx).Exec(stmt, map[string]any{
+		"AppID":          appID,
+		"ConversationID": conversationID,
+		"ID":             id,
+	}); err != nil {
+		return model.NewAppError(
+			"SQLSessionStore.UpdateConversationID",
+			"store.sql_session.app_error",
+			nil,
+			err.Error(),
+			extractCodeFromErr(err),
+		)
 	}
 
 	return nil

@@ -47,8 +47,8 @@ func (r *Router) AddApplications(apps flow.ApplicationHandlers) flow.Handler {
 	return &r2
 }
 
-func (r *Router) GlobalVariable(domainId int64, name string) string {
-	return r.fm.SchemaVariable(context.TODO(), domainId, name)
+func (r *Router) GlobalVariable(conn model.Connection, name string) string {
+	return r.fm.SchemaVariable(context.TODO(), conn, name)
 }
 
 func (r *Router) Handlers() flow.ApplicationHandlers {
@@ -64,6 +64,91 @@ func (r *Router) ToRequired(call model.Call, in *model.CallEndpoint) *model.Call
 		return nil
 	} else {
 		return in
+	}
+}
+
+// imInboundSchema routes a call placed from an IM client: such a call goes only to an IM contact,
+// never to the default dialplan. The destination is resolved by im-account-service
+// and the voice flow of the called bot handles the call.
+// ok=false - not an IM call, route it as before ;
+// ok=true, schemaId=0 - the call was declined and hung up.
+func (r *Router) imInboundSchema(call *callParser) (schemaId int, ok bool) {
+	from := call.From()
+	if from == nil || from.Type != model.CallEndpointTypeIM || call.GetVariable("variable_transfer_history") != "" {
+		return 0, false
+	}
+
+	cause, reason := "", ""
+	resolver := r.fm.ImVoip()
+	if resolver != nil {
+		setImCallerName(call, resolver, from)
+	}
+
+	if resolver == nil {
+		call.Log().Error("im call to " + call.Destination() + ": im voip resolver is not configured")
+		cause = "SERVICE_UNAVAILABLE"
+	} else if contact, err := resolver.GetVoipContact(call.Context(), int64(call.DomainId()), call.Destination(), imVoipCaller(call)); err != nil {
+		call.Log().Error("resolve im destination "+call.Destination()+": "+err.Error(), wlog.Err(err))
+		cause = "SERVICE_UNAVAILABLE"
+	} else if contact == nil {
+		cause = "UNALLOCATED_NUMBER"
+	} else if contact.HangupCause != "" {
+		cause = contact.HangupCause
+		reason = contact.Decline
+	} else if contact.BotFlowId <= 0 {
+		// TODO calls to IM users (not bots)
+		cause = "NO_ROUTE_DESTINATION"
+	} else {
+		return int(contact.BotFlowId), true
+	}
+
+	call.Log().Info("im call to "+call.Destination()+" declined: "+cause, wlog.String("reason", reason))
+	if _, err := call.Hangup(call.Context(), cause); err != nil {
+		call.Log().Err(err)
+	}
+
+	return 0, true
+}
+
+// imVoipSessionHeader is the SIP authenticated device session (im_account.session.id) of the IM caller ;
+// set by OpenSIPS (im.cfg route[im_caller]) on calls from IM clients only.
+const imVoipSessionHeader = "variable_sip_h_X-Webitel-IM-Session-Id"
+
+// imVoipCaller is the trusted caller identity of the call to resolve the IM voip contacts from:
+// the device session of the IM caller ; nil - not an IM call: flow itself is the caller.
+// TODO: [bot] and [webitel] user callers by the IM contact id.
+func imVoipCaller(call model.Call) *model.ImVoipPeer {
+	from := call.From()
+	if from == nil || from.Type != model.CallEndpointTypeIM {
+		return nil
+	}
+
+	if sid := call.GetVariable(imVoipSessionHeader); sid != "" {
+		return &model.ImVoipPeer{SessionId: sid}
+	}
+
+	return nil
+}
+
+// setImCallerName sets the caller name of the IM call from the caller's IM contact.
+func setImCallerName(call *callParser, resolver model.ImVoipResolver, from *model.CallEndpoint) {
+	if from.Number == "" {
+		return
+	}
+
+	// the caller resolves itself: declined (calling self), the name is returned anyway
+	caller, err := resolver.GetVoipContact(call.Context(), int64(call.DomainId()), from.Number, imVoipCaller(call))
+	if err != nil {
+		call.Log().Error("resolve im caller "+from.Number+": "+err.Error(), wlog.Err(err))
+		return
+	}
+
+	if caller == nil || caller.Name == "" || caller.Name == from.Name {
+		return
+	}
+
+	if _, err = call.UpdateCid(call.Context(), &caller.Name, nil, nil); err != nil {
+		call.Log().Err(err)
 	}
 }
 
@@ -108,6 +193,13 @@ func (r *Router) handle(conn model.Connection) {
 		call.Log().Info("transfer from: " + call.From().String() + " to agent_id ")
 		routing, _ = r.fm.TransferAgentRouting(call.DomainId(), transferAgentId)
 
+	} else if schemaId, ok := r.imInboundSchema(call); ok {
+		if schemaId == 0 {
+			return
+		}
+		call.Log().Info(fmt.Sprintf("im call from: %s to bot %s schema %d", call.From().String(), call.Destination(), schemaId))
+		setImMetadata(call)
+		routing, err = r.fm.SearchTransferredRouting(call.DomainId(), schemaId)
 	} else if isTransfer && queueId == nil && (ccXfer || !call.IsOriginateRequest()) {
 		call.Log().Info("transfer from: " + call.From().String() + " to destination " + call.Destination())
 		if routing, err = r.fm.SearchOutboundToDestinationRouting(call.DomainId(), call.Destination()); err == nil {

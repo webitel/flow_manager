@@ -12,7 +12,6 @@ import (
 	"strings"
 
 	"github.com/webitel/flow_manager/model"
-	"github.com/webitel/wlog"
 	"gopkg.in/gomail.v2"
 )
 
@@ -76,7 +75,7 @@ func (r *router) sendEmail(ctx context.Context, scope *Flow, conn model.Connecti
 		go func() {
 			_, err := r.sendEmailFn(ctx, conn, argv)
 			if err != nil {
-				wlog.Error(err.Error())
+				scope.log.Error(err.Error())
 			}
 		}()
 		return ResponseOK, nil
@@ -124,9 +123,9 @@ func (r *router) sendEmailFn(ctx context.Context, conn model.Connection, argv Em
 		}
 		files, err = r.fm.GetFileMetadata(domainId, ids)
 		if err != nil {
-			wlog.Error(err.Error())
+			conn.Log().Error(err.Error())
 		} else {
-			r.attachToMail(domainId, mail, files)
+			r.attachToMail(conn, mail, files)
 		}
 	}
 
@@ -180,7 +179,7 @@ retry:
 	if sErr = dialer.DialAndSend(mail); sErr != nil {
 		if argv.RetryCount > 0 {
 			argv.RetryCount = argv.RetryCount - 1
-			wlog.Error(sErr.Error())
+			conn.Log().Error(sErr.Error())
 			err = model.NewInternalError("Email", sErr.Error())
 			goto retry
 		}
@@ -225,12 +224,12 @@ retry:
 	return model.CallResponseOK, nil
 }
 
-func (r *router) attachToMail(domainId int64, mail *gomail.Message, files []model.File) {
+func (r *router) attachToMail(conn model.Connection, mail *gomail.Message, files []model.File) {
 	attachFn := func(f model.File) func(w io.Writer) error {
 		return func(w io.Writer) error {
-			reader, err := r.fm.DownloadFile(domainId, int64(f.Id))
+			reader, err := r.fm.DownloadFile(conn.DomainId(), int64(f.Id))
 			if err != nil {
-				wlog.Error(err.Error())
+				conn.Log().Error(err.Error())
 				return err
 			}
 			defer reader.Close()

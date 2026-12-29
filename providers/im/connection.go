@@ -86,6 +86,9 @@ type Connection struct {
 	observed model.IMConsumedUpTo
 	// completed marks a natural end of the schema (not an error, leave or stop).
 	completed atomic.Bool
+	// relinkGen counts client identity switches (identity_linked), so a slow thread
+	// refresh never overwrites the result of a newer one.
+	relinkGen uint64
 
 	conversationID string
 }
@@ -155,6 +158,13 @@ func newConnection(s *server, id string, to model.ImEndpoint, msg model.IMEventW
 	conn.observe(msg)
 
 	return conn
+}
+
+func (c *Connection) Ended() bool {
+	c.endMu.Lock()
+	defer c.endMu.Unlock()
+
+	return c.ended
 }
 
 // eventMark returns the kind of msg and its time (Unix ms, from the delivery payload), or
@@ -261,28 +271,78 @@ func (c *Connection) DeviceID() string {
 	return ""
 }
 
+// setupVariables fills the conversation variables from the start message and the thread
+// when the dialog starts.
 func (c *Connection) setupVariables() {
+	c.Lock()
+	c.setStartMessageVariable()
+	c.variables["uuid"] = c.id
+	c.Unlock()
+
+	info, err := c.treadInfo(c.srv.client.ctx)
+	if err != nil {
+		c.log.Error("failed to get thread info", wlog.Err(err))
+
+		return
+	}
+
+	raw, mErr := json.Marshal(info)
+	if mErr != nil {
+		c.log.Error("failed to marshal thread info", wlog.Err(mErr))
+	}
+
+	c.Lock()
+	defer c.Unlock()
+
+	if mErr == nil {
+		c.variables[model.ConversationThreadVariable] = string(raw)
+	}
+
+	maps.Copy(c.variables, info.Variables)
+	c.info = info
+}
+
+// setStartMessageVariable stores the start message as a variable. The caller holds the lock.
+func (c *Connection) setStartMessageVariable() {
 	if raw, mErr := json.Marshal(c.msg); mErr != nil {
 		c.log.Error("failed to marshal start message", wlog.Err(mErr))
 	} else {
 		c.variables[model.ConversationStartMessageVariable] = string(raw)
 	}
+}
 
-	c.variables["uuid"] = c.id
+// relinkRefreshTimeout bounds the thread lookup that follows a client identity switch.
+const relinkRefreshTimeout = 10 * time.Second
 
-	info, err := c.treadInfo(c.srv.client.ctx)
+// refreshThreadVariable reloads the thread after the client identity switched to generation
+// gen and stores it as ConversationThreadVariable. Only that variable and the thread info are
+// replaced: the thread's stored variables are not copied over, since the running schema may
+// have changed them in memory. A lookup overtaken by a newer switch is dropped.
+func (c *Connection) refreshThreadVariable(gen uint64) {
+	ctx, cancel := context.WithTimeout(c.ctx, relinkRefreshTimeout)
+	defer cancel()
+
+	info, err := c.treadInfo(ctx)
 	if err != nil {
-		c.log.Error("failed to get thread info", wlog.Err(err))
+		c.log.Error("failed to refresh thread info after identity link", wlog.Err(err))
 		return
 	}
 
-	if raw, mErr := json.Marshal(info); mErr != nil {
+	raw, mErr := json.Marshal(info)
+	if mErr != nil {
 		c.log.Error("failed to marshal thread info", wlog.Err(mErr))
-	} else {
-		c.variables[model.ConversationThreadVariable] = string(raw)
+
+		return
 	}
 
-	maps.Copy(c.variables, info.Variables)
+	c.Lock()
+	defer c.Unlock()
+
+	if c.relinkGen != gen {
+		return
+	}
+
+	c.variables[model.ConversationThreadVariable] = string(raw)
 	c.info = info
 }
 
@@ -365,12 +425,96 @@ func (c *Connection) updateJWTPayloadVariable(msg model.IMEventWrapper) {
 	c.Unlock()
 }
 
-func (c *Connection) processSystemMessage(msg model.Message) {
-	// transferred тепер обробляється подієво через bot.control.granted
-	// (server.handleBotControlGranted → Suspend/Resume), а не через прапорець тут.
-	if msg.System != nil && msg.System.Type == "transferred" {
-		c.log.Debug("transferred system message observed")
+// processSystemMessage handles the system notices the connection itself reacts to. It reports
+// whether msg was consumed here and must not be fed to the schema.
+func (c *Connection) processSystemMessage(msg model.Message) bool {
+	if msg.System == nil {
+		return false
 	}
+
+	switch msg.System.Type {
+	case "transferred":
+		// transferred тепер обробляється подієво через bot.control.granted
+		// (server.handleBotControlGranted → Suspend/Resume), а не через прапорець тут.
+		c.log.Debug("transferred system message observed")
+
+		return false
+
+	case model.IMSystemTypeIdentityLinked:
+		c.linkIdentity(msg.System)
+
+		return true
+	}
+
+	return false
+}
+
+// linkIdentity switches the dialog's client to the authenticated contact a guest has just
+// logged in as. The thread stays the same, only its client member changes, so the session goes
+// on: later messages of the new client are fed to the schema and the conversation variables
+// are rebuilt for it.
+func (c *Connection) linkIdentity(system *model.SystemIMMessage) {
+	sourceMemberID := system.MetadataString(model.IMIdentityLinkedSourceMemberID)
+	sourceSub := system.MetadataString(model.IMIdentityLinkedSourceSub)
+
+	target := model.ImEndpoint{
+		ID:       system.MetadataString(model.IMIdentityLinkedTargetContactID),
+		Sub:      system.MetadataString(model.IMIdentityLinkedTargetSub),
+		Issuer:   system.MetadataString(model.IMIdentityLinkedTargetIss),
+		Name:     system.MetadataString(model.IMIdentityLinkedTargetName),
+		MemberID: system.MetadataString(model.IMIdentityLinkedTargetMemberID),
+	}
+
+	log := c.log.With(
+		wlog.String("operation", "linkIdentity"),
+		wlog.String("source_member_id", sourceMemberID),
+		wlog.String("target_member_id", target.MemberID),
+		wlog.String("target_contact_id", target.ID),
+	)
+
+	if target.Sub == "" {
+		log.Warn("identity linked without a target sub, client unchanged")
+
+		return
+	}
+
+	c.Lock()
+
+	if !isLinkSource(c.from, sourceMemberID, sourceSub) {
+		c.Unlock()
+		log.Debug("identity linked for another member, client unchanged")
+
+		return
+	}
+
+	target.Type = c.from.Type
+	target.Role = c.from.Role
+	c.from = target
+	c.msg.From = target
+	c.setStartMessageVariable()
+	c.relinkGen++
+	gen := c.relinkGen
+	c.Unlock()
+
+	// The listener goroutine serves every dialog of the node: the thread lookup must not
+	// hold it up, so it runs on its own, bounded by relinkRefreshTimeout.
+	go c.refreshThreadVariable(gen)
+
+	log.Debug("client identity switched to the linked contact")
+}
+
+// isLinkSource reports whether from is the guest an identity_linked notice hands the thread
+// over from. A dialog with no known client yet takes the notice as its own.
+func isLinkSource(from model.ImEndpoint, sourceMemberID, sourceSub string) bool {
+	if from.Sub == "" && from.MemberID == "" {
+		return true
+	}
+
+	if sourceMemberID != "" && from.MemberID == sourceMemberID {
+		return true
+	}
+
+	return sourceSub != "" && from.Sub == sourceSub
 }
 
 func (c *Connection) CompleteId() string {
@@ -408,6 +552,12 @@ func (c *Connection) OnMessage(msg model.IMEventWrapper) {
 		return
 	}
 
+	if isSystemMessage(msg.GetPayload().Message()) && c.processSystemMessage(msg.GetPayload().Message()) {
+		log.Debug("system message handled by the dialog, not fed to the schema")
+
+		return
+	}
+
 	c.processLastMessage(msg)
 	c.processLastInteractiveCallback(msg)
 	c.pushMessageToWaitMessageChan(msg)
@@ -418,15 +568,54 @@ func (c *Connection) OnMessage(msg model.IMEventWrapper) {
 	log.Debug("processed on message event")
 }
 
+// fromOperator reports whether msg comes from someone other than the thread's client. The
+// client is the known client sub, or any human owner of the thread: once a guest logs in, the
+// authenticated contact owns the thread and its messages may arrive before the identity_linked
+// notice that switches c.from to it.
 func (c *Connection) fromOperator(msg model.IMEventWrapper) bool {
 	if isSystemMessage(msg.GetPayload().Message()) {
 		return false
 	}
 
-	return c.from.Sub != "" && msg.GetPayload().Sender().Sub != c.from.Sub
+	sender := msg.GetPayload().Sender()
+
+	c.RLock()
+	clientSub := c.from.Sub
+	c.RUnlock()
+
+	if clientSub == "" || sender.Sub == clientSub {
+		return false
+	}
+
+	return !isClientOwner(sender)
 }
 
-func (c *Connection) From() model.ImEndpoint     { return c.from }
+// isClientOwner reports whether sender is a human owner of the thread, i.e. its client.
+func isClientOwner(sender model.ImEndpoint) bool {
+	return sender.Role == model.IMEventRoleOwner && !sender.IsBot && sender.Issuer != IMUserTypeBot
+}
+
+func (c *Connection) From() model.ImEndpoint {
+	c.RLock()
+	defer c.RUnlock()
+
+	return c.from
+}
+
+func (c *Connection) TreadInfo() model.ThreadInfo {
+	c.RLock()
+	defer c.RUnlock()
+
+	return c.info
+}
+
+// threadPeer addresses an outgoing message to the dialog's thread. The thread, not its client
+// contact, is the stable address: a guest who logs in hands the thread over to another contact,
+// and a contact may have several threads with the same bot.
+func (c *Connection) threadPeer() *p.Peer {
+	return &p.Peer{Kind: &p.Peer_ThreadId{ThreadId: c.threadId}}
+}
+
 func (c *Connection) To() model.ImEndpoint       { return c.to }
 func (c *Connection) ThreadId() string           { return c.threadId }
 func (c *Connection) LastMessage() model.Message { return c.lastMsg }
@@ -457,14 +646,7 @@ func (c *Connection) SendMessage(ctx context.Context, msg model.ChatMessageOutbo
 	}
 
 	_, err := c.srv.client.messageService.Api.SendDocument(metadata.NewOutgoingContext(ctx, c.hdrs), &p.SendDocumentRequest{
-		To: &p.Peer{
-			Kind: &p.Peer_Contact{
-				Contact: &p.PeerIdentity{
-					Sub: c.msg.From.Sub,
-					Iss: c.msg.From.Issuer,
-				},
-			},
-		},
+		To:        c.threadPeer(),
 		Documents: docs,
 		Body:      msg.Text,
 	})
@@ -540,14 +722,7 @@ func (c *Connection) GetAuthSession(ctx context.Context, query *model.AuthSessio
 
 func (c *Connection) SendTextMessage(ctx context.Context, text string) (model.Response, *model.AppError) {
 	_, err := c.srv.client.messageService.Api.SendText(metadata.NewOutgoingContext(ctx, c.hdrs), &p.SendTextRequest{
-		To: &p.Peer{
-			Kind: &p.Peer_Contact{
-				Contact: &p.PeerIdentity{
-					Sub: c.msg.From.Sub,
-					Iss: c.msg.From.Issuer,
-				},
-			},
-		},
+		To: c.threadPeer(),
 
 		Body: text,
 	})
@@ -565,14 +740,7 @@ func (c *Connection) SendSystemMessage(ctx context.Context, msg model.SystemMess
 	}
 
 	_, err = c.srv.client.messageService.Api.SendSystemMessage(metadata.NewOutgoingContext(ctx, c.hdrs), &p.SendSystemMessageRequest{
-		To: &p.Peer{
-			Kind: &p.Peer_Contact{
-				Contact: &p.PeerIdentity{
-					Sub: c.msg.From.Sub,
-					Iss: c.msg.From.Issuer,
-				},
-			},
-		},
+		To:       c.threadPeer(),
 		Type:     msg.Type,
 		Body:     msg.Text,
 		Metadata: meta,
@@ -596,10 +764,7 @@ func (c *Connection) SendDocumentMessage(ctx context.Context, msg model.ChatMess
 		})
 	}
 	_, err := c.srv.client.messageService.Api.SendDocument(metadata.NewOutgoingContext(ctx, c.hdrs), &p.SendDocumentRequest{
-		To: &p.Peer{Kind: &p.Peer_Contact{Contact: &p.PeerIdentity{
-			Sub: c.msg.From.Sub,
-			Iss: c.msg.From.Issuer,
-		}}},
+		To:        c.threadPeer(),
 		Documents: docs,
 		Body:      msg.Text,
 	})
@@ -620,10 +785,7 @@ func (c *Connection) SendFile(ctx context.Context, text string, f *model.File, k
 		})
 	}
 	_, err := c.srv.client.messageService.Api.SendDocument(metadata.NewOutgoingContext(ctx, c.hdrs), &p.SendDocumentRequest{
-		To: &p.Peer{Kind: &p.Peer_Contact{Contact: &p.PeerIdentity{
-			Sub: c.msg.From.Sub,
-			Iss: c.msg.From.Issuer,
-		}}},
+		To:        c.threadPeer(),
 		Documents: docs,
 		Body:      text,
 	})
@@ -634,22 +796,13 @@ func (c *Connection) SendFile(ctx context.Context, text string, f *model.File, k
 }
 
 func (c *Connection) SendMenu(ctx context.Context, menu *model.ChatMenuArgs) (model.Response, *model.AppError) {
-	peer := &p.Peer_Contact{
-		Contact: &p.PeerIdentity{
-			Sub: c.msg.From.Sub,
-			Iss: c.msg.From.Issuer,
-		},
-	}
-
 	src, inline := menu.Buttons, false
 	if len(src) == 0 && len(menu.Inline) > 0 {
 		src, inline = menu.Inline, true
 	}
 
 	req := &p.SendInteractiveMessageRequest{
-		To: &p.Peer{
-			Kind: peer,
-		},
+		To:   c.threadPeer(),
 		Body: &menu.Text,
 		Interactive: &p.Interactive{
 			SingleUse: menu.NoInput, // force to block user keyboard
@@ -722,7 +875,20 @@ func (c *Connection) convertInternalVariablesToIMCore(exportVariables map[string
 	return coreVarables
 }
 
-func (c *Connection) exportToIMCore(ctx context.Context, exportVariables map[string]any) *model.AppError {
+func variableScopeToIMCore(scope model.IMVariableScope) p.VariableScope {
+	switch scope {
+	case model.IMVariableScopeConversation:
+		return p.VariableScope_VARIABLE_SCOPE_CONVERSATION
+	case model.IMVariableScopeThread:
+		return p.VariableScope_VARIABLE_SCOPE_THREAD
+	case model.IMVariableScopeDefault:
+		return p.VariableScope_VARIABLE_SCOPE_UNSPECIFIED
+	default:
+		return p.VariableScope_VARIABLE_SCOPE_UNSPECIFIED
+	}
+}
+
+func (c *Connection) exportToIMCore(ctx context.Context, exportVariables map[string]any, scope model.IMVariableScope) *model.AppError {
 	variables := c.convertInternalVariablesToIMCore(exportVariables)
 
 	_, err := c.srv.client.threadService.Api.SetVariables(
@@ -730,6 +896,7 @@ func (c *Connection) exportToIMCore(ctx context.Context, exportVariables map[str
 		&p.SetVariablesRequest{
 			ThreadId:  c.threadId,
 			Variables: variables,
+			Scope:     variableScopeToIMCore(scope),
 		},
 	)
 	if err != nil {
@@ -747,7 +914,7 @@ func (c *Connection) exportToIMCore(ctx context.Context, exportVariables map[str
 	return nil
 }
 
-func (c *Connection) Export(ctx context.Context, vars []string) (model.Response, *model.AppError) {
+func (c *Connection) Export(ctx context.Context, vars []string, scope model.IMVariableScope) (model.Response, *model.AppError) {
 	exp := make(map[string]any, len(vars))
 	for _, v := range vars {
 		tmp, _ := c.Get(v)
@@ -765,7 +932,7 @@ func (c *Connection) Export(ctx context.Context, vars []string) (model.Response,
 		}
 	}
 
-	if err := c.exportToIMCore(ctx, exp); err != nil {
+	if err := c.exportToIMCore(ctx, exp, scope); err != nil {
 		return model.CallResponseError, err
 	}
 
@@ -868,6 +1035,58 @@ func storeMessage(msgs []model.IMEventWrapper) model.IMEventWrapper {
 	return msgs[0]
 }
 
+func (c *Connection) ReportFlowLostBatch(ctx context.Context, batch []*model.ReportFlowLost) *model.AppError {
+	if len(batch) == 0 {
+		return nil
+	}
+
+	r := make([]*t.ReportFlowLostRequest, len(batch))
+
+	for i, b := range batch {
+		r[i] = &t.ReportFlowLostRequest{
+			ThreadId:       b.ThreadID,
+			MemberId:       b.MemberID,
+			ConversationId: b.ConversationID,
+		}
+	}
+
+	if _, err := c.srv.client.conversationService.Api.BatchReportFlowLost(ctx, &t.BatchReportFlowLostRequest{
+		Requests: r,
+	}); err != nil {
+		return model.NewAppError(
+			"IM",
+			"im.connection.report_flow_lost_batch.api",
+			nil,
+			err.Error(),
+			http.StatusInternalServerError,
+		)
+	}
+
+	return nil
+}
+
+func (c *Connection) ReportFlowLost(ctx context.Context) *model.AppError {
+	if _, err := c.srv.client.conversationService.Api.ReportFlowLost(ctx, &t.ReportFlowLostRequest{
+		ThreadId:       c.ThreadId(),
+		MemberId:       c.CompleteId(),
+		ConversationId: c.ConversationID(),
+	}); err != nil {
+		return model.NewAppError(
+			"IM",
+			"im.connection.report_flow_lost.api",
+			nil,
+			err.Error(),
+			http.StatusInternalServerError,
+		)
+	}
+
+	return nil
+}
+
+func (c *Connection) UpdateConversationID(ctx context.Context) *model.AppError {
+	return c.srv.sessionStore.UpdateConversationID(ctx, c.Id(), c.ConversationID(), c.srv.id)
+}
+
 func (connection *Connection) SendInteractive(ctx context.Context, interactive model.SendInteractiveRequest) (model.Response, *model.AppError) {
 	protoInteractive := convertToProtoInteractive(&interactive.Interactive)
 	if protoInteractive == nil {
@@ -877,14 +1096,7 @@ func (connection *Connection) SendInteractive(ctx context.Context, interactive m
 	outCtx := metadata.NewOutgoingContext(ctx, connection.hdrs)
 	sendMD, _ := structpb.NewStruct(interactive.Metadata)
 	request := &p.SendInteractiveMessageRequest{
-		To: &p.Peer{
-			Kind: &p.Peer_Contact{
-				Contact: &p.PeerIdentity{
-					Sub: connection.msg.From.Sub,
-					Iss: connection.msg.From.Issuer,
-				},
-			},
-		},
+		To:          connection.threadPeer(),
 		Interactive: protoInteractive,
 		Body:        &interactive.Body,
 		Metadata:    sendMD,
@@ -1023,7 +1235,7 @@ func convertToProtoButtons(src []model.KeyboardButton) []*p.KeyboardButton {
 	return res
 }
 
-func (c *Connection) Complete(id string) {
+func (c *Connection) Complete(id string, failed bool) {
 	_, err := c.srv.client.th.Api.CompleteBotControl(
 		metadata.NewOutgoingContext(context.Background(), c.hdrs),
 		&t.CompleteBotControlRequest{
@@ -1031,6 +1243,7 @@ func (c *Connection) Complete(id string) {
 			DomainId:       int32(c.domainId),
 			MemberId:       id,
 			ConversationId: c.ConversationID(),
+			Failed:         failed,
 		},
 	)
 
@@ -1274,8 +1487,6 @@ func (c *Connection) Variables() map[string]string {
 
 	return maps.Clone(c.variables)
 }
-
-func (c *Connection) TreadInfo() model.ThreadInfo { return c.info }
 
 func (c *Connection) treadInfo(ctx context.Context) (model.ThreadInfo, *model.AppError) {
 	var info model.ThreadInfo

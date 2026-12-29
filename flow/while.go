@@ -8,7 +8,6 @@ import (
 
 	"github.com/robertkrimen/otto"
 	"github.com/webitel/flow_manager/model"
-	"github.com/webitel/wlog"
 )
 
 type whileArgs struct {
@@ -105,10 +104,10 @@ func checkCondition(condition string, vm *otto.Otto, conn model.Connection) bool
 	if value, err := vm.Run(`_result = ` + conn.ParseText(condition)); err == nil { // else check condition
 		res, err = value.ToBoolean()
 		if err != nil {
-			wlog.Debug(fmt.Sprintf("error while converting the result of condition (%s)", err.Error()))
+			conn.Log().Debug(fmt.Sprintf("error while converting the result of condition (%s)", err.Error()))
 		}
 	} else {
-		wlog.Debug(fmt.Sprintf("error while resolving condition (%s)", condition))
+		conn.Log().Debug(fmt.Sprintf("error while resolving condition (%s)", condition))
 	}
 	return res
 }

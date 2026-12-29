@@ -1,11 +1,13 @@
 package fs
 
 import (
+	"errors"
 	"fmt"
 	"io"
 	"net"
 	"net/http"
 	"sync"
+	"syscall"
 
 	"github.com/webitel/engine/pkg/discovery"
 	"github.com/webitel/flow_manager/model"
@@ -131,9 +133,22 @@ func (s *server) Consume() <-chan model.Connection {
 	return s.consume
 }
 
+// isProbe reports whether the peer closed the connection without sending
+// anything, as a TCP probe such as health.ListenerCheck does. FreeSWITCH
+// always replies to connect.
+func isProbe(c *eventsocket.Connection, err error) bool {
+	if c.Received() {
+		return false
+	}
+	return errors.Is(err, io.EOF) || errors.Is(err, syscall.ECONNRESET)
+}
+
 func (s *server) handleConnection(c *eventsocket.Connection) {
 	e, err := c.Send("connect")
 	if err != nil {
+		if isProbe(c, err) {
+			return
+		}
 		wlog.Error(fmt.Sprintf("connect to call %v error: %s", c.RemoteAddr(), err.Error()))
 		return
 	}

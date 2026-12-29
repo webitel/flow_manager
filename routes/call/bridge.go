@@ -11,6 +11,7 @@ import (
 	"github.com/lib/pq"
 	"github.com/webitel/flow_manager/flow"
 	"github.com/webitel/flow_manager/model"
+	"github.com/webitel/webitel-go-kit/pkg/logging/redact"
 	"github.com/webitel/wlog"
 )
 
@@ -58,7 +59,7 @@ func (r *Router) bridge(ctx context.Context, scope *flow.Flow, call model.Call, 
 	codecs, _ := getArrayStringFromMap("codecs", props)
 
 	var e []*model.Endpoint
-	e, err = getRemoteEndpoints(r, call, endpoints)
+	e, err = getRemoteEndpoints(ctx, r, call, endpoints)
 	if err != nil {
 		return model.CallResponseError, err
 	}
@@ -87,6 +88,9 @@ func (r *Router) bridge(ctx context.Context, scope *flow.Flow, call model.Call, 
 	if glob, ok := props["parameters"].(map[string]interface{}); ok && len(glob) > 0 {
 		for k, v := range glob {
 			vars[k] = fmt.Sprintf("%v", v)
+			if redact.IsSecretName(k) {
+				model.Hide(call, k, call.ParseText(vars[k])) // FreeSWITCH expands the variables itself
+			}
 		}
 	}
 
@@ -117,12 +121,11 @@ func (r *Router) bridge(ctx context.Context, scope *flow.Flow, call model.Call, 
 		call.Log().Debug("detect sip redirect to " + call.GetVariable("variable_sip_redirect_dialstring") + ", break this route")
 		scope.SetCancel()
 	}
-	//call.Dump()
 
 	return model.CallResponseOK, nil
 }
 
-func getRemoteEndpoints(r *Router, call model.Call, endpoints model.Applications) ([]*model.Endpoint, *model.AppError) {
+func getRemoteEndpoints(ctx context.Context, r *Router, call model.Call, endpoints model.Applications) ([]*model.Endpoint, *model.AppError) {
 	length := len(endpoints)
 	endp, err := r.fm.Store.Endpoint().Get(int64(call.DomainId()), "NAME", "NUMBER", endpoints)
 	if err != nil {
@@ -145,6 +148,7 @@ func getRemoteEndpoints(r *Router, call model.Call, endpoints model.Applications
 			e.Variables = getVars(endpoints[key], e.Variables)
 
 		case "im":
+			resolveImEndpoint(ctx, r, call, e, endpoints[key])
 			e.Variables = getVars(endpoints[key], e.Variables)
 
 		case "user":
@@ -167,11 +171,63 @@ func getRemoteEndpoints(r *Router, call model.Call, endpoints model.Applications
 			//e.Destination = model.NewString(fmt.Sprintf("%s@%s", *e.Destination, call.DomainName()))
 			//}
 		default:
-			wlog.Warn(fmt.Sprintf("call %s skip bridge endpoint %v - unknown type ", call.Id(), e))
+			call.Log().Warn(fmt.Sprintf("call %s skip bridge endpoint %v - unknown type ", call.Id(), e))
 		}
+
+		hideSecrets(call, e.Variables)
 	}
 
 	return endp, nil
+}
+
+// resolveImEndpoint fills the IM endpoint with the SIP route from im-account-service.
+// The IM contact id is taken from endpoint "extension" (or "id").
+func resolveImEndpoint(ctx context.Context, r *Router, call model.Call, e *model.Endpoint, src model.ApplicationObject) {
+	id := getStringValueFromMap("extension", src, "")
+	if id == "" {
+		id = getStringValueFromMap("id", src, "")
+	}
+
+	resolver := r.fm.ImVoip()
+	if id == "" || resolver == nil {
+		e.HangupCause = "UNALLOCATED_NUMBER"
+		return
+	}
+
+	contact, err := resolver.GetVoipContact(ctx, int64(call.DomainId()), id, imVoipCaller(call))
+	if err != nil {
+		call.Log().Error("resolve im endpoint "+id+": "+err.Error(), wlog.Err(err))
+		e.HangupCause = "DESTINATION_OUT_OF_ORDER"
+		return
+	}
+
+	if contact == nil {
+		e.HangupCause = "UNALLOCATED_NUMBER"
+		return
+	}
+
+	if contact.HangupCause != "" {
+		e.HangupCause = contact.HangupCause
+		return
+	}
+
+	name := contact.Name
+	if name == "" {
+		name = contact.Id
+	}
+
+	e.Destination = model.NewString(contact.Destination())
+	e.Name = model.NewString(name)
+	e.Number = model.NewString(contact.Id)
+	e.Variables = append(e.Variables,
+		"sip_h_X-Webitel-Direction=internal",
+		fmt.Sprintf("sip_h_X-Webitel-Domain-Id=%d", call.DomainId()),
+		fmt.Sprintf("effective_callee_id_name='%s'", name),
+		fmt.Sprintf("effective_callee_id_number=%s", contact.Id),
+	)
+	for k, v := range contact.Variables {
+		e.Variables = append(e.Variables, fmt.Sprintf("%s='%s'", k, v))
+	}
 }
 
 func replaceBridgeRequest(c model.Connection, arr interface{}) (model.Applications, *model.AppError) {
@@ -217,4 +273,14 @@ func getVars(src model.ApplicationObject, res pq.StringArray) pq.StringArray {
 	}
 
 	return res
+}
+
+// hideSecrets hides the values of variables, a list of name=value, with secret names in the logs of call.
+func hideSecrets(call model.Call, variables []string) {
+	for _, v := range variables {
+		name, value, _ := strings.Cut(v, "=")
+		if name = strings.Trim(name, "'"); redact.IsSecretName(name) {
+			model.Hide(call, name, strings.Trim(value, "'"))
+		}
+	}
 }

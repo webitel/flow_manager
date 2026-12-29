@@ -99,6 +99,7 @@ func (s *server) StartFlow(_ context.Context, in *workflow.StartFlowRequest) (*w
 	conn := newConnection(id, in.DomainId, int(in.SchemaId), context.Background(), vars, 0)
 
 	conn.id = id
+	conn.result = nil // nobody waits for it
 
 	sc := in.GetScope()
 	if sc != nil {
@@ -121,6 +122,7 @@ func (s *server) StartSyncFlow(ctx context.Context, in *workflow.StartSyncFlowRe
 
 	id := model.NewId()
 	conn := newConnection(id, in.DomainId, int(in.SchemaId), ctx, vars, time.Duration(in.TimeoutSec)*time.Second)
+	conn.result = nil // nobody waits for it
 
 	s.consume <- conn
 

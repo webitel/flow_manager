@@ -33,6 +33,10 @@ func (r *router) global(ctx context.Context, scope *Flow, conn model.Connection,
 
 	vars := make(map[string]*model.SchemaVariable)
 	for k, v := range argv {
+		if v.Encrypt {
+			model.Hide(conn, k, v.Value)
+		}
+
 		vars[k] = &model.SchemaVariable{
 			Encrypt: v.Encrypt,
 			Value:   []byte(v.Value),

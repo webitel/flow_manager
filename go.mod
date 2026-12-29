@@ -42,9 +42,9 @@ require (
 	github.com/webitel/webitel-go-kit/infra/otel v0.7.1
 	github.com/webitel/webitel-go-kit/infra/pubsub/rabbitmq v0.3.1-0.20261203101613-654e091ca118
 	github.com/webitel/webitel-go-kit/pkg/hostaddr v0.1.0
-	github.com/webitel/webitel-go-kit/pkg/logging v0.1.1
+	github.com/webitel/webitel-go-kit/pkg/logging v0.3.0
 	github.com/webitel/webitel-go-kit/pkg/presign v0.1.0
-	github.com/webitel/wlog v0.0.0-20260929140055-f81a38037840
+	github.com/webitel/wlog v0.0.0-20261222181624-3f8ba866b078
 	go.opentelemetry.io/otel v1.47.0
 	go.opentelemetry.io/otel/sdk v1.47.0
 	go.opentelemetry.io/otel/trace v1.47.0
