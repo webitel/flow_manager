@@ -21,7 +21,7 @@ import (
 	"github.com/webitel/wlog"
 )
 
-var (
+const (
 	// chatNodeWaitTimeout bounds how long a conversation call waits for a live chat node.
 	chatNodeWaitTimeout = 30 * time.Second
 	// chatNodePollInterval is the pool polling step while waiting for a live chat node.
@@ -32,11 +32,19 @@ var (
 	chatCloseTimeout = 5 * time.Second
 	// pendingCloseTTL is how long a failed conversation close keeps being retried.
 	pendingCloseTTL = 24 * time.Hour
+	// chatRetireDelay is how long a connection removed from the pool still serves in-flight calls.
+	chatRetireDelay = 30 * time.Second
 )
 
 // pendingClose is a conversation close that chat has not accepted yet.
 type pendingClose struct {
 	cause proto.CloseConversationCause
+	since time.Time
+}
+
+// retiredConnection is a connection removed from the pool and closed after chatRetireDelay.
+type retiredConnection struct {
+	conn  discovery.Connection
 	since time.Time
 }
 
@@ -50,10 +58,16 @@ type ChatManager struct {
 	stopped   chan struct{}
 	log       *wlog.Logger
 
-	pendingMx sync.Mutex
-	pending   map[string]pendingClose
-	// retired are connections removed from the pool, closed on the next tick to let in-flight calls finish.
-	retired []discovery.Connection
+	// nodeWait bounds how long a conversation call waits for a live chat node.
+	nodeWait time.Duration
+	// registerMx keeps the watcher and a chat request from registering the same node twice.
+	registerMx sync.Mutex
+	pendingMx  sync.Mutex
+	pending    map[string]pendingClose
+	// flush wakes the goroutine that retries queued closes.
+	flush       chan struct{}
+	cancelFlush context.CancelFunc
+	retired     []retiredConnection
 }
 
 func NewChatManager() *ChatManager {
@@ -61,7 +75,9 @@ func NewChatManager() *ChatManager {
 		stop:            make(chan struct{}),
 		stopped:         make(chan struct{}),
 		poolConnections: discovery.NewPoolConnections(),
+		nodeWait:        chatNodeWaitTimeout,
 		pending:         make(map[string]pendingClose),
+		flush:           make(chan struct{}, 1),
 		log: wlog.GlobalLogger().With(
 			wlog.Namespace("context"),
 			wlog.String("scope", "chat manager"),
@@ -84,6 +100,10 @@ func (cm *ChatManager) Start(sd discovery.ServiceDiscovery) error {
 	cm.startOnce.Do(func() {
 		cm.watcher = discovery.MakeWatcher("chat client", WatcherInterval, cm.wakeUp)
 		go cm.watcher.Start()
+
+		ctx, cancel := context.WithCancel(context.Background())
+		cm.cancelFlush = cancel
+
 		go func() {
 			defer func() {
 				cm.log.Debug("stopped")
@@ -95,6 +115,8 @@ func (cm *ChatManager) Start(sd discovery.ServiceDiscovery) error {
 				case <-cm.stop:
 					cm.log.Debug("received stop signal")
 					return
+				case <-cm.flush:
+					cm.flushPendingCloses(ctx)
 				}
 			}
 		}()
@@ -107,20 +129,24 @@ func (cm *ChatManager) Stop() {
 		cm.watcher.Stop()
 	}
 
+	if cm.cancelFlush != nil {
+		cm.cancelFlush()
+	}
+
+	close(cm.stop)
+	<-cm.stopped
+
 	cm.pendingMx.Lock()
 	if n := len(cm.pending); n > 0 {
 		cm.log.Warn(fmt.Sprintf("dropped %d not closed conversations", n))
 	}
 	cm.pendingMx.Unlock()
 
-	cm.closeRetired()
+	cm.closeRetired(true)
 
 	if cm.poolConnections != nil {
 		cm.poolConnections.CloseAllConnections()
 	}
-
-	close(cm.stop)
-	<-cm.stopped
 }
 
 func (cm *ChatManager) registerConnection(v *discovery.ServiceConnection) {
@@ -149,6 +175,35 @@ func (cm *ChatManager) getClient(name string) (*ChatClientConnection, error) {
 	return conn.(*ChatClientConnection), nil
 }
 
+// discoverClient returns the chat node by id, it registers the node at once if the watcher has not seen it yet.
+func (cm *ChatManager) discoverClient(id string) (*ChatClientConnection, error) {
+	if cli, err := cm.getClient(id); err == nil {
+		return cli, nil
+	}
+
+	cm.registerMx.Lock()
+	defer cm.registerMx.Unlock()
+
+	if cli, err := cm.getClient(id); err == nil {
+		return cli, nil
+	}
+
+	list, err := cm.serviceDiscovery.GetByName(ChatClientService)
+	if err != nil {
+		return nil, err
+	}
+
+	for _, v := range list {
+		if v.Id == id {
+			cm.registerConnection(v)
+
+			return cm.getClient(id)
+		}
+	}
+
+	return nil, discovery.ErrNotFoundConnection
+}
+
 func (cm *ChatManager) getRandCli() (*ChatClientConnection, error) {
 	conn, err := cm.poolConnections.Get(discovery.StrategyRoundRobin)
 	if err != nil {
@@ -164,13 +219,15 @@ func (cm *ChatManager) wakeUp() {
 		return
 	}
 
+	cm.registerMx.Lock()
 	for _, v := range list {
 		if _, err := cm.poolConnections.GetById(v.Id); err == discovery.ErrNotFoundConnection {
 			cm.registerConnection(v)
 		}
 	}
+	cm.registerMx.Unlock()
 
-	cm.closeRetired()
+	cm.closeRetired(false)
 
 	ids := list.Ids()
 	for _, conn := range slices.Clone(cm.poolConnections.All()) {
@@ -184,7 +241,7 @@ func (cm *ChatManager) wakeUp() {
 		if cli, ok := conn.(*ChatClientConnection); ok {
 			switch cli.client.GetState() {
 			case connectivity.Ready, connectivity.Connecting, connectivity.Idle:
-				cm.retired = append(cm.retired, conn)
+				cm.retired = append(cm.retired, retiredConnection{conn: conn, since: time.Now()})
 
 				continue
 			case connectivity.TransientFailure, connectivity.Shutdown:
@@ -194,15 +251,27 @@ func (cm *ChatManager) wakeUp() {
 		cm.closeConnection(conn)
 	}
 
-	cm.flushPendingCloses()
+	select {
+	case cm.flush <- struct{}{}:
+	default:
+	}
 }
 
-func (cm *ChatManager) closeRetired() {
-	for _, conn := range cm.retired {
-		cm.closeConnection(conn)
+// closeRetired closes retired connections older than chatRetireDelay, or all of them.
+func (cm *ChatManager) closeRetired(all bool) {
+	kept := cm.retired[:0]
+
+	for _, r := range cm.retired {
+		if all || time.Since(r.since) >= chatRetireDelay {
+			cm.closeConnection(r.conn)
+
+			continue
+		}
+
+		kept = append(kept, r)
 	}
 
-	cm.retired = nil
+	cm.retired = kept
 }
 
 func (cm *ChatManager) closeConnection(conn discovery.Connection) {
@@ -245,7 +314,8 @@ func (cm *ChatManager) liveClient(ctx context.Context, prefer *ChatClientConnect
 	for range len(cm.poolConnections.All()) {
 		cli, err := cm.getRandCli()
 		if err != nil {
-			break
+			// Get checks only the next node, a live one may follow
+			continue
 		}
 
 		if cli.connected(ctx, chatNodeProbeTimeout) {
@@ -295,8 +365,8 @@ func (cm *ChatManager) closeOrSchedule(id string, cause proto.CloseConversationC
 	cm.pendingMx.Unlock()
 }
 
-// flushPendingCloses retries queued closes, it stops at the first unreachable node.
-func (cm *ChatManager) flushPendingCloses() {
+// flushPendingCloses retries queued closes, it stops at the first unreachable node or when ctx is done.
+func (cm *ChatManager) flushPendingCloses(ctx context.Context) {
 	cm.pendingMx.Lock()
 
 	pending := make(map[string]pendingClose, len(cm.pending))
@@ -321,9 +391,9 @@ func (cm *ChatManager) flushPendingCloses() {
 			continue // chat has started the conversation again
 		}
 
-		ctx, cancel := context.WithTimeout(context.Background(), chatCloseTimeout)
-		err := cm.closeConversation(ctx, id, p.cause, nil)
-		retry := err != nil && closeRetryable(ctx, err)
+		closeCtx, cancel := context.WithTimeout(ctx, chatCloseTimeout)
+		err := cm.closeConversation(closeCtx, id, p.cause, nil)
+		retry := err != nil && (ctx.Err() != nil || closeRetryable(closeCtx, err))
 
 		cancel()
 

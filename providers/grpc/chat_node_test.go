@@ -16,6 +16,7 @@ import (
 	"github.com/webitel/wlog"
 
 	proto "github.com/webitel/flow_manager/gen/chat"
+	"github.com/webitel/flow_manager/gen/workflow"
 	"github.com/webitel/flow_manager/model"
 )
 
@@ -30,6 +31,7 @@ type fakeChatNode struct {
 	mu        sync.Mutex
 	failOnce  codes.Code
 	sendDelay time.Duration
+	silent    bool
 	waits     int
 	sendCalls int
 	varsCalls int
@@ -126,6 +128,9 @@ func (n *fakeChatNode) WaitMessage(_ context.Context, _ *proto.WaitMessageReques
 	defer n.mu.Unlock()
 
 	n.waits++
+	if n.silent {
+		return &proto.WaitMessageResponse{}, nil
+	}
 
 	return &proto.WaitMessageResponse{Messages: []*proto.Message{{Type: "text", Text: "ping"}}}, nil
 }
@@ -153,11 +158,28 @@ func (n *fakeChatNode) CloseConversation(_ context.Context, in *proto.CloseConve
 	return &proto.CloseConversationResponse{}, nil
 }
 
-func (n *fakeChatNode) snapshot() (sent, closed []string, waits, sendCalls, varsCalls, vars int) {
+// nodeCalls is what a fake chat node has served.
+type nodeCalls struct {
+	sent      []string
+	closed    []string
+	waits     int
+	sendCalls int
+	varsCalls int
+	vars      int
+}
+
+func (n *fakeChatNode) snapshot() nodeCalls {
 	n.mu.Lock()
 	defer n.mu.Unlock()
 
-	return append([]string(nil), n.sent...), append([]string(nil), n.closed...), n.waits, n.sendCalls, n.varsCalls, len(n.vars)
+	return nodeCalls{
+		sent:      append([]string(nil), n.sent...),
+		closed:    append([]string(nil), n.closed...),
+		waits:     n.waits,
+		sendCalls: n.sendCalls,
+		varsCalls: n.varsCalls,
+		vars:      len(n.vars),
+	}
 }
 
 // fakeDiscovery reports no chat nodes.
@@ -208,16 +230,6 @@ func newTestConversation(t *testing.T, cm *ChatManager, cli *ChatClientConnectio
 	return conv
 }
 
-// shortWait sets the live node wait for the duration of the test.
-func shortWait(t *testing.T, d time.Duration) {
-	t.Helper()
-
-	old := chatNodeWaitTimeout
-	chatNodeWaitTimeout = d
-
-	t.Cleanup(func() { chatNodeWaitTimeout = old })
-}
-
 func TestConversation_SkipsDeadNodeStillInPool(t *testing.T) {
 	a, b := startFakeChatNode(t, "a"), startFakeChatNode(t, "b")
 	cliA := a.dial(t)
@@ -230,7 +242,7 @@ func TestConversation_SkipsDeadNodeStillInPool(t *testing.T) {
 		t.Fatalf("send: %v", err)
 	}
 
-	if sent, _, _, _, _, _ := b.snapshot(); len(sent) != 1 || sent[0] != "hi" {
+	if sent := b.snapshot().sent; len(sent) != 1 || sent[0] != "hi" {
 		t.Fatalf("b sent = %v, want [hi]", sent)
 	}
 
@@ -239,38 +251,84 @@ func TestConversation_SkipsDeadNodeStillInPool(t *testing.T) {
 	}
 }
 
-// The node comes back after the general wait, recvMessage still waits for it within its own timeout.
 func TestConversation_WaitsForNode(t *testing.T) {
-	shortWait(t, 100*time.Millisecond)
+	start := func(t *testing.T) (*ChatManager, *conversation) {
+		t.Helper()
 
-	a := startFakeChatNode(t, "a")
-	cliA := a.dial(t)
-	cm := newTestChatManager(t, cliA)
-	conv := newTestConversation(t, cm, cliA)
+		a := startFakeChatNode(t, "a")
+		cliA := a.dial(t)
+		cm := newTestChatManager(t, cliA)
+		cm.nodeWait = 100 * time.Millisecond
+		conv := newTestConversation(t, cm, cliA)
 
-	a.stopAndWait(t, cliA)
-	cm.poolConnections.Remove("a")
+		a.stopAndWait(t, cliA)
+		cm.poolConnections.Remove("a")
 
-	b := startFakeChatNode(t, "b")
-	cliB := b.dial(t)
-
-	go func() {
-		time.Sleep(300 * time.Millisecond)
-		cm.poolConnections.Append(cliB)
-	}()
-
-	msgs, err := conv.ReceiveMessage(t.Context(), "m", 2, 0)
-	if err != nil {
-		t.Fatalf("receive: %v", err)
+		return cm, conv
 	}
 
-	if len(msgs) != 1 || msgs[0] != "ping" {
-		t.Fatalf("msgs = %v, want [ping]", msgs)
-	}
+	t.Run("node back within timeout", func(t *testing.T) {
+		cm, conv := start(t)
 
-	if _, _, waits, _, _, _ := b.snapshot(); waits != 1 {
-		t.Fatalf("b waits = %d, want 1", waits)
-	}
+		b := startFakeChatNode(t, "b")
+		cliB := b.dial(t)
+
+		go func() {
+			time.Sleep(300 * time.Millisecond)
+			cm.poolConnections.Append(cliB)
+		}()
+
+		msgs, err := conv.ReceiveMessage(t.Context(), "m", 2, 0)
+		if err != nil {
+			t.Fatalf("receive: %v", err)
+		}
+
+		if len(msgs) != 1 || msgs[0] != "ping" {
+			t.Fatalf("msgs = %v, want [ping]", msgs)
+		}
+
+		if waits := b.snapshot().waits; waits != 1 {
+			t.Fatalf("b waits = %d, want 1", waits)
+		}
+	})
+
+	t.Run("node wait counts in the timeout", func(t *testing.T) {
+		cm, conv := start(t)
+
+		b := startFakeChatNode(t, "b")
+		b.silent = true
+		cliB := b.dial(t)
+
+		go func() {
+			time.Sleep(300 * time.Millisecond)
+			cm.poolConnections.Append(cliB)
+		}()
+
+		began := time.Now()
+
+		if _, err := conv.ReceiveMessage(t.Context(), "m", 1, 0); err != ErrWaitMessageTimeout {
+			t.Fatalf("receive err = %v, want %v", err, ErrWaitMessageTimeout)
+		}
+
+		if took := time.Since(began); took > 1300*time.Millisecond {
+			t.Fatalf("receive took %v, want about the 1s timeout", took)
+		}
+	})
+
+	t.Run("no node is not a timeout", func(t *testing.T) {
+		cm, conv := start(t)
+		cm.nodeWait = 5 * time.Second
+
+		began := time.Now()
+
+		if _, err := conv.ReceiveMessage(t.Context(), "m", 1, 0); err != model.ErrChatUnavailable {
+			t.Fatalf("receive err = %v, want %v", err, model.ErrChatUnavailable)
+		}
+
+		if took := time.Since(began); took > 1300*time.Millisecond {
+			t.Fatalf("receive took %v, want no longer than the 1s timeout", took)
+		}
+	})
 }
 
 func TestConversation_RetryIdempotentOnly(t *testing.T) {
@@ -285,8 +343,8 @@ func TestConversation_RetryIdempotentOnly(t *testing.T) {
 			t.Fatalf("export: %v", err)
 		}
 
-		if _, _, _, _, varsCalls, vars := a.snapshot(); varsCalls != 2 || vars != 1 {
-			t.Fatalf("varsCalls = %d vars = %d, want 2 and 1", varsCalls, vars)
+		if got := a.snapshot(); got.varsCalls != 2 || got.vars != 1 {
+			t.Fatalf("varsCalls = %d vars = %d, want 2 and 1", got.varsCalls, got.vars)
 		}
 	})
 
@@ -300,40 +358,63 @@ func TestConversation_RetryIdempotentOnly(t *testing.T) {
 			t.Fatal("send: want error")
 		}
 
-		if sent, _, _, sendCalls, _, _ := a.snapshot(); sendCalls != 1 || len(sent) != 0 {
-			t.Fatalf("sendCalls = %d sent = %v, want 1 and []", sendCalls, sent)
+		if got := a.snapshot(); got.sendCalls != 1 || len(got.sent) != 0 {
+			t.Fatalf("sendCalls = %d sent = %v, want 1 and []", got.sendCalls, got.sent)
 		}
 	})
 }
 
 func TestConversation_StopSchedulesWhenNoNode(t *testing.T) {
-	a := startFakeChatNode(t, "a")
-	cliA := a.dial(t)
-	cm := newTestChatManager(t, cliA)
-	conv := newTestConversation(t, cm, cliA)
+	stop := func(t *testing.T) (*ChatManager, *conversation) {
+		t.Helper()
 
-	a.stopAndWait(t, cliA)
-	cm.poolConnections.Remove("a")
+		a := startFakeChatNode(t, "a")
+		cliA := a.dial(t)
+		cm := newTestChatManager(t, cliA)
+		conv := newTestConversation(t, cm, cliA)
 
-	start := time.Now()
+		a.stopAndWait(t, cliA)
+		cm.poolConnections.Remove("a")
 
-	conv.Stop(nil, proto.CloseConversationCause_flow_end)
+		start := time.Now()
 
-	if d := time.Since(start); d > time.Second {
-		t.Fatalf("stop took %v", d)
+		conv.Stop(nil, proto.CloseConversationCause_flow_end)
+
+		if d := time.Since(start); d > time.Second {
+			t.Fatalf("stop took %v", d)
+		}
+
+		if n := pendingCount(cm); n != 1 {
+			t.Fatalf("pending = %d, want 1", n)
+		}
+
+		return cm, conv
 	}
 
-	if n := pendingCount(cm); n != 1 {
-		t.Fatalf("pending = %d, want 1", n)
-	}
+	t.Run("closed once chat is back", func(t *testing.T) {
+		cm, _ := stop(t)
 
-	b := startFakeChatNode(t, "b")
-	cm.poolConnections.Append(b.dial(t))
-	cm.flushPendingCloses()
+		b := startFakeChatNode(t, "b")
+		cm.poolConnections.Append(b.dial(t))
+		cm.flushPendingCloses(t.Context())
 
-	if _, closed, _, _, _, _ := b.snapshot(); len(closed) != 1 || closed[0] != "conv-1" {
-		t.Fatalf("b closed = %v, want [conv-1]", closed)
-	}
+		if closed := b.snapshot().closed; len(closed) != 1 || closed[0] != "conv-1" {
+			t.Fatalf("b closed = %v, want [conv-1]", closed)
+		}
+	})
+
+	// chat asks this node first and starts the conversation again, maybe on another node
+	t.Run("dropped when chat restarts it", func(t *testing.T) {
+		cm, conv := stop(t)
+
+		if _, err := conv.chat.ConfirmationMessage(t.Context(), &workflow.ConfirmationMessageRequest{ConversationId: conv.id}); err == nil {
+			t.Fatal("confirmation: want not found")
+		}
+
+		if n := pendingCount(cm); n != 0 {
+			t.Fatalf("pending = %d, want 0", n)
+		}
+	})
 }
 
 func TestConversation_ConcurrentSwitch(t *testing.T) {
@@ -345,9 +426,9 @@ func TestConversation_ConcurrentSwitch(t *testing.T) {
 	for i := range 50 {
 		wg.Go(func() {
 			if i%2 == 0 {
-				conv.actualizeClient(cliA)
+				conv.switchClient(cliA)
 			} else {
-				conv.actualizeClient(cliB)
+				conv.switchClient(cliB)
 			}
 		})
 		wg.Go(func() {
@@ -361,10 +442,7 @@ func TestConversation_ConcurrentSwitch(t *testing.T) {
 
 	wg.Wait()
 
-	sentA, _, _, _, _, _ := a.snapshot()
-	sentB, _, _, _, _, _ := b.snapshot()
-
-	if n := len(sentA) + len(sentB); n != 50 {
+	if n := len(a.snapshot().sent) + len(b.snapshot().sent); n != 50 {
 		t.Fatalf("sent = %d, want 50", n)
 	}
 }
@@ -386,6 +464,8 @@ func TestChatManager_WakeUpKeepsInFlightCall(t *testing.T) {
 
 	time.Sleep(100 * time.Millisecond)
 	cm.wakeUp()
+	time.Sleep(100 * time.Millisecond)
+	cm.wakeUp()
 
 	if err := <-done; err != nil {
 		t.Fatalf("in-flight send: %v", err)
@@ -395,9 +475,61 @@ func TestChatManager_WakeUpKeepsInFlightCall(t *testing.T) {
 		t.Fatalf("a still in pool: %v", err)
 	}
 
+	if s := cliA.client.GetState(); s == connectivity.Shutdown {
+		t.Fatal("a closed before chatRetireDelay")
+	}
+
+	cm.retired[0].since = time.Now().Add(-chatRetireDelay)
 	cm.wakeUp()
 
 	if s := cliA.client.GetState(); s != connectivity.Shutdown {
 		t.Fatalf("a state = %v, want Shutdown", s)
+	}
+}
+
+// Round robin may point at dead nodes still in the pool, the close goes through the live one.
+func TestChatManager_CloseSkipsDeadNodes(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		advance int
+		failed  bool
+	}{
+		{name: "one dead node before the live one", advance: 0},
+		{name: "live node first", advance: 1},
+		{name: "two dead nodes before the live one", advance: 2},
+		{name: "one failed node before the live one", advance: 0, failed: true},
+		{name: "two failed nodes before the live one", advance: 2, failed: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			d1, d2, live := startFakeChatNode(t, "d1"), startFakeChatNode(t, "d2"), startFakeChatNode(t, "live")
+			cli1, cli2 := d1.dial(t), d2.dial(t)
+			cm := newTestChatManager(t, cli1, cli2, live.dial(t))
+
+			d1.stopAndWait(t, cli1)
+			d2.stopAndWait(t, cli2)
+
+			if tc.failed {
+				// a failed dial leaves the connection in TransientFailure, the pool skips it
+				for _, cli := range []*ChatClientConnection{cli1, cli2} {
+					if cli.connected(t.Context(), time.Second) || cli.client.GetState() != connectivity.TransientFailure {
+						t.Fatalf("%s state = %v, want TransientFailure", cli.Name(), cli.client.GetState())
+					}
+				}
+			}
+
+			for range tc.advance {
+				_, _ = cm.getRandCli()
+			}
+
+			cm.closeOrSchedule("conv-1", proto.CloseConversationCause_flow_end, nil)
+
+			if closed := live.snapshot().closed; len(closed) != 1 || closed[0] != "conv-1" {
+				t.Fatalf("live closed = %v, want [conv-1]", closed)
+			}
+
+			if n := pendingCount(cm); n != 0 {
+				t.Fatalf("pending = %d, want 0", n)
+			}
+		})
 	}
 }

@@ -47,11 +47,20 @@ func compactHeaderValue(src []string) string {
 	return ""
 }
 
+// requestNodeID returns the id of the chat node that sent the request.
+func requestNodeID(ctx context.Context) (string, bool) {
+	m, ok := metadata.FromIncomingContext(ctx)
+	if !ok {
+		return "", false
+	}
+
+	return fmt.Sprintf("%s-%s", compactHeaderValue(m.Get(microServiceHeaderName)),
+		compactHeaderValue(m.Get(microServiceHeaderId))), true
+}
+
 func (s *chatApi) getClientFromRequest(ctx context.Context) (*ChatClientConnection, error) {
-	if m, ok := metadata.FromIncomingContext(ctx); ok {
-		id := fmt.Sprintf("%s-%s", compactHeaderValue(m.Get(microServiceHeaderName)),
-			compactHeaderValue(m.Get(microServiceHeaderId)))
-		return s.chatManager.getClient(id)
+	if id, ok := requestNodeID(ctx); ok {
+		return s.chatManager.discoverClient(id)
 	}
 
 	return nil, discovery.ErrNotFoundConnection
@@ -117,7 +126,13 @@ func (s *chatApi) ConfirmationMessage(ctx context.Context, req *workflow.Confirm
 
 	conv, err := s.getConversationFromRequest(ctx, req.ConversationId)
 	if err != nil {
+		s.chatManager.cancelPendingClose(req.GetConversationId())
+
 		return nil, err
+	}
+
+	if req.GetConfirmationId() == "" {
+		return &workflow.ConfirmationMessageResponse{}, nil
 	}
 
 	conv.mx.Lock()
@@ -181,23 +196,17 @@ func (s *chatApi) getConversation(id string) (*conversation, *model.AppError) {
 }
 
 func (s *chatApi) getConversationFromRequest(ctx context.Context, id string) (*conversation, *model.AppError) {
-	var conv *conversation
-	var appErr *model.AppError
-	var err error
-	var cli *ChatClientConnection
-
-	conv, appErr = s.getConversation(id)
+	conv, appErr := s.getConversation(id)
 	if appErr != nil {
 		return nil, appErr
 	}
 
-	cli, err = s.getClientFromRequest(ctx)
-	if err != nil {
-		return nil, model.NewAppError("Chat", "grpc.chat.client.not_found", nil,
-			err.Error(), http.StatusNotFound)
+	if nodeID, ok := requestNodeID(ctx); ok {
+		if cli, err := s.chatManager.getClient(nodeID); err == nil {
+			conv.switchClient(cli)
+		}
 	}
 
-	conv.actualizeClient(cli)
 	return conv, nil
 }
 

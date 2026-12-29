@@ -3,6 +3,7 @@ package grpc
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"strings"
@@ -11,6 +12,7 @@ import (
 
 	"github.com/tidwall/gjson"
 
+	"github.com/webitel/engine/pkg/discovery"
 	"github.com/webitel/wlog"
 
 	"github.com/webitel/flow_manager/gen/ai_bots"
@@ -181,14 +183,7 @@ func (c *conversation) setTransferVariable() {
 			vars = make(map[string]string)
 		}
 		vars["chat_transferred"] = "true"
-		_ = c.callChat(context.TODO(), true, func(ctx context.Context, api proto.ChatServiceClient) error {
-			_, err := api.SetVariables(ctx, &proto.SetVariablesRequest{
-				ChannelId: c.id,
-				Variables: vars,
-			})
-
-			return err
-		})
+		c.setVariables(context.TODO(), vars)
 		c.Set(context.TODO(), model.Variables{
 			"chat_transferred": "false",
 		})
@@ -239,11 +234,12 @@ func (c *conversation) SendTextMessage(ctx context.Context, text string) (model.
 }
 
 func (c *conversation) sendMessage(ctx context.Context, req *proto.SendMessageRequest) error {
-	err := c.callChat(ctx, false, func(ctx context.Context, api proto.ChatServiceClient) error {
-		_, err := api.SendMessage(ctx, req)
+	// not repeated: chat has no way to drop a duplicate message
+	cli, err := c.chatClient(ctx, c.chat.chatManager.nodeWait)
+	if err == nil {
+		_, err = cli.api.SendMessage(ctx, req)
+	}
 
-		return err
-	})
 	if err != nil {
 		textErr := err.Error()
 		if strings.Index(textErr, `"id":"chat.send.channel.from.closed"`) != -1 {
@@ -410,10 +406,15 @@ func (c *conversation) receive(ctx context.Context, timeout int) ([]*proto.Messa
 	// TODO rename server api
 	var res *proto.WaitMessageResponse
 
-	// a chat node outage is not a message timeout: wait for a node up to the timeout itself
-	wait := max(time.Duration(timeout)*time.Second, chatNodeWaitTimeout)
+	// the wait for a chat node is a part of the step timeout
+	start := time.Now()
 
-	err := c.callChatWithin(ctx, wait, true, func(ctx context.Context, api proto.ChatServiceClient) error {
+	wait := c.chat.chatManager.nodeWait
+	if timeout > 0 {
+		wait = time.Duration(timeout) * time.Second
+	}
+
+	err := c.callChatWithin(ctx, wait, func(ctx context.Context, api proto.ChatServiceClient) error {
 		var err error
 
 		res, err = api.WaitMessage(ctx, &proto.WaitMessageRequest{
@@ -423,6 +424,10 @@ func (c *conversation) receive(ctx context.Context, timeout int) ([]*proto.Messa
 
 		return err
 	})
+	if errors.Is(err, discovery.ErrNotOpenedConnection) || chatNodeUnavailable(ctx, err) {
+		return nil, model.ErrChatUnavailable
+	}
+
 	if err != nil {
 		return nil, model.NewAppError("Conversation.WaitMessage", "conv.wait.msg.app_err", nil, err.Error(), http.StatusInternalServerError)
 	}
@@ -435,9 +440,10 @@ func (c *conversation) receive(ctx context.Context, timeout int) ([]*proto.Messa
 		timeout = int(res.TimeoutSec)
 	}
 
-	t := time.After(time.Second * time.Duration(timeout))
+	left := time.Second*time.Duration(timeout) - time.Since(start)
+	t := time.After(left)
 
-	c.log.Debug("wait message", wlog.Duration("wait_sec", time.Second*time.Duration(timeout)))
+	c.log.Debug("wait message", wlog.Duration("wait_sec", left))
 
 	select {
 	case <-c.Context().Done():
@@ -486,17 +492,7 @@ func (c *conversation) Export(ctx context.Context, vars []string) (model.Respons
 	}
 
 	if len(exp) > 0 {
-		err := c.callChat(ctx, true, func(ctx context.Context, api proto.ChatServiceClient) error {
-			_, err := api.SetVariables(ctx, &proto.SetVariablesRequest{
-				ChannelId: c.id,
-				Variables: transferVars,
-			})
-
-			return err
-		})
-		if err != nil {
-			c.log.Warn(fmt.Sprintf("set variables error: %s", err.Error()))
-		}
+		c.setVariables(ctx, transferVars)
 		return c.Set(ctx, exp)
 	}
 
@@ -505,27 +501,32 @@ func (c *conversation) Export(ctx context.Context, vars []string) (model.Respons
 
 func (c *conversation) UnSet(ctx context.Context, varKeys []string) (model.Response, *model.AppError) {
 	vars := model.Variables{}
-	req := &proto.SetVariablesRequest{
-		ChannelId: c.id,
-		Variables: make(map[string]string),
-	}
+	chatVars := make(map[string]string, len(varKeys))
 
 	for _, v := range varKeys {
 		// TODO
 		vars[v] = ""
-		req.Variables[v] = ""
+		chatVars[v] = ""
 	}
 
-	err := c.callChat(ctx, true, func(ctx context.Context, api proto.ChatServiceClient) error {
-		_, err := api.SetVariables(ctx, req)
+	c.setVariables(ctx, chatVars)
+
+	return c.Set(ctx, vars)
+}
+
+// setVariables stores vars in chat, a failure is only logged.
+func (c *conversation) setVariables(ctx context.Context, vars map[string]string) {
+	err := c.callChat(ctx, func(ctx context.Context, api proto.ChatServiceClient) error {
+		_, err := api.SetVariables(ctx, &proto.SetVariablesRequest{
+			ChannelId: c.id,
+			Variables: vars,
+		})
 
 		return err
 	})
 	if err != nil {
 		c.log.Warn(fmt.Sprintf("set variables error: %s", err.Error()))
 	}
-
-	return c.Set(ctx, vars)
 }
 
 func (c *conversation) Bridge(ctx context.Context, userId int64, timeout int) *model.AppError {
@@ -544,8 +545,10 @@ func (c *conversation) Bridge(ctx context.Context, userId int64, timeout int) *m
 		}
 	}
 
-	err := c.callChat(ctx, false, func(ctx context.Context, api proto.ChatServiceClient) error {
-		_, err := api.InviteToConversation(ctx, &proto.InviteToConversationRequest{
+	// not repeated: a second invite would call the agent twice
+	cli, err := c.chatClient(ctx, c.chat.chatManager.nodeWait)
+	if err == nil {
+		_, err = cli.api.InviteToConversation(ctx, &proto.InviteToConversationRequest{
 			User: &proto.User{
 				UserId:   userId,
 				Type:     "webitel",
@@ -556,9 +559,8 @@ func (c *conversation) Bridge(ctx context.Context, userId int64, timeout int) *m
 			Variables:      vars,
 			ConversationId: c.id,
 		})
+	}
 
-		return err
-	})
 	if err != nil {
 		return model.NewAppError("Conversation.Bridge", "conv.bridge.app_err", nil, err.Error(), http.StatusInternalServerError)
 	}
@@ -673,10 +675,6 @@ func (c *conversation) Bot(ctx context.Context, cli ai_bots.ConverseServiceClien
 	return model.CallResponseOK, nil
 }
 
-func (c *conversation) actualizeClient(cli *ChatClientConnection) {
-	c.switchClient(cli)
-}
-
 func (c *conversation) currentClient() *ChatClientConnection {
 	c.mx.RLock()
 	defer c.mx.RUnlock()
@@ -723,24 +721,26 @@ func (c *conversation) chatClient(ctx context.Context, wait time.Duration) (*Cha
 	}
 }
 
-// callChat runs call on a reachable chat node, retry repeats an idempotent call once if the node was lost.
-func (c *conversation) callChat(ctx context.Context, retry bool, call func(context.Context, proto.ChatServiceClient) error) error {
-	return c.callChatWithin(ctx, chatNodeWaitTimeout, retry, call)
+// callChat runs an idempotent call on a reachable chat node and repeats it once if the node was lost.
+func (c *conversation) callChat(ctx context.Context, call func(context.Context, proto.ChatServiceClient) error) error {
+	return c.callChatWithin(ctx, c.chat.chatManager.nodeWait, call)
 }
 
-// callChatWithin is callChat that waits for a chat node up to wait.
-func (c *conversation) callChatWithin(ctx context.Context, wait time.Duration, retry bool, call func(context.Context, proto.ChatServiceClient) error) error {
+// callChatWithin is callChat that waits for a chat node up to wait in total.
+func (c *conversation) callChatWithin(ctx context.Context, wait time.Duration, call func(context.Context, proto.ChatServiceClient) error) error {
+	deadline := time.Now().Add(wait)
+
 	cli, err := c.chatClient(ctx, wait)
 	if err != nil {
 		return err
 	}
 
 	err = call(ctx, cli.api)
-	if err == nil || !retry || !chatNodeUnavailable(ctx, err) {
+	if err == nil || !chatNodeUnavailable(ctx, err) {
 		return err
 	}
 
-	if cli, err = c.chatClient(ctx, wait); err != nil {
+	if cli, err = c.chatClient(ctx, time.Until(deadline)); err != nil {
 		return err
 	}
 
