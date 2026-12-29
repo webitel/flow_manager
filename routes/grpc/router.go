@@ -6,8 +6,6 @@ import (
 	"maps"
 	"net/http"
 
-	"github.com/webitel/wlog"
-
 	"github.com/webitel/flow_manager/app"
 	"github.com/webitel/flow_manager/flow"
 	"github.com/webitel/flow_manager/model"
@@ -31,8 +29,8 @@ func Init(fm *app.FlowManager, fr flow.Router) {
 	fm.GRPCRouter = router
 }
 
-func (r *Router) GlobalVariable(domainId int64, name string) string {
-	return r.fm.SchemaVariable(context.TODO(), domainId, name)
+func (r *Router) GlobalVariable(conn model.Connection, name string) string {
+	return r.fm.SchemaVariable(context.TODO(), conn, name)
 }
 
 func (r *Router) Request(ctx context.Context, scope *flow.Flow, req model.ApplicationRequest) <-chan model.Result {
@@ -70,7 +68,7 @@ func (r *Router) handle(conn model.Connection) {
 
 	s, err := r.fm.GetSchemaById(conn.DomainId(), gr.SchemaId())
 	if err != nil {
-		wlog.Error(fmt.Sprintf("connection %s, error: %s", conn.Id(), err.Error()))
+		conn.Log().Error(fmt.Sprintf("connection %s, error: %s", conn.Id(), err.Error()))
 		conn.Close()
 		return
 	}

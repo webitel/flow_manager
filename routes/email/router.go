@@ -3,7 +3,6 @@ package email
 import (
 	"context"
 	"fmt"
-	"github.com/webitel/wlog"
 	"maps"
 	"net/http"
 
@@ -30,8 +29,8 @@ func Init(fm *app.FlowManager, fr flow.Router) {
 	fm.EmailRouter = r
 }
 
-func (r *Router) GlobalVariable(domainId int64, name string) string {
-	return r.fm.SchemaVariable(context.TODO(), domainId, name)
+func (r *Router) GlobalVariable(conn model.Connection, name string) string {
+	return r.fm.SchemaVariable(context.TODO(), conn, name)
 }
 
 func (r *Router) AddApplications(apps flow.ApplicationHandlers) flow.Handler {
@@ -109,7 +108,7 @@ func (r *Router) handle(emailConnection model.Connection) {
 
 	s, err := r.fm.GetSchemaById(conn.DomainId(), conn.SchemaId())
 	if err != nil {
-		wlog.Error(fmt.Sprintf("[%s] error: %s", conn.Id(), err.Error()))
+		conn.Log().Error(fmt.Sprintf("[%s] error: %s", conn.Id(), err.Error()))
 		return
 	}
 

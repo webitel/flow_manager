@@ -2,14 +2,14 @@ package flow
 
 import (
 	"context"
-	"fmt"
+
+	"github.com/webitel/wlog"
 
 	"github.com/webitel/flow_manager/model"
 )
 
 func (r *router) dumpVarsHandler(ctx context.Context, scope *Flow, conn model.Connection, args interface{}) (model.Response, *model.AppError) {
-	for k, v := range conn.Variables() {
-		fmt.Printf("%s = %s\n", k, v)
-	}
+	scope.log.Debug("dump variables", wlog.Any("variables", conn.Variables()))
+
 	return model.CallResponseOK, nil
 }

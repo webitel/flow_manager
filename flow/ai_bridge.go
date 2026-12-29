@@ -111,7 +111,12 @@ type BotResult struct {
 	Response     map[string]any `json:"response"`
 	Scheduling   string         `json:"scheduling"`
 	Content      string         `json:"content"`
-	Tts          *struct {
+	// ParseVariables substitutes ${var} in Content after it is decoded.
+	// Content from the embed app arrives base64-encoded, so the schema-level
+	// substitution never sees the ${...} written inside knowledge-base text.
+	// Opt-in: an unknown ${...} becomes an empty string.
+	ParseVariables bool `json:"parseVariables"`
+	Tts            *struct {
 		Model    string `json:"model"`
 		Text     string `json:"text"`
 		StopTalk bool   `json:"stopTalk"`
@@ -155,6 +160,19 @@ func (r *router) embed(ctx context.Context, scope *Flow, conn model.Connection, 
 	})
 }
 
+// botResultContent decodes base64 content (the embed app stores it that way)
+// and, when parse is set, substitutes the flow variables in the result.
+func botResultContent(raw string, parse func(string) string) string {
+	content := raw
+	if b, err := base64.StdEncoding.DecodeString(raw); err == nil {
+		content = string(b)
+	}
+	if parse != nil {
+		content = parse(content)
+	}
+	return content
+}
+
 func (r *router) botReturnResult(ctx context.Context, scope *Flow, conn model.Connection, args any) (model.Response, *model.AppError) {
 	var argv BotResult
 
@@ -167,10 +185,11 @@ func (r *router) botReturnResult(ctx context.Context, scope *Flow, conn model.Co
 		return model.CallResponseError, err
 	}
 
-	content := argv.Content
-	if contentBytes, err := base64.StdEncoding.DecodeString(argv.Content); err == nil {
-		content = string(contentBytes)
+	var parse func(string) string
+	if argv.ParseVariables {
+		parse = func(text string) string { return conn.ParseText(text) }
 	}
+	content := botResultContent(argv.Content, parse)
 
 	scope.SetCancel()
 	chanResult, ok := argsArr[1].(chan workflow.BotExecuteResponse)
@@ -205,13 +224,14 @@ func (r *router) botReturnResult(ctx context.Context, scope *Flow, conn model.Co
 		}
 	}
 
-	go func() {
-		select {
-		case chanResult <- result:
-		case <-ctx.Done():
-			return
-		}
-	}()
+	// chanResult has room for exactly one result and is never closed, so a
+	// non-blocking send cannot panic or park a goroutine. A second
+	// returnResult in the same function call is dropped.
+	select {
+	case chanResult <- result:
+	default:
+		conn.Log().Warn("bot function result already returned, dropping another one")
+	}
 
 	return model.CallResponseOK, nil
 }
@@ -219,10 +239,17 @@ func (r *router) botReturnResult(ctx context.Context, scope *Flow, conn model.Co
 // executeAndGetResponse is a helper to run a sub-flow (fork) for a function or timeout
 // and wait for its result via the 'returnResult' application.
 func (r *router) executeAndGetResponse(ctx context.Context, scope *Flow, conn model.Connection, forkName string, actions model.Applications) (*workflow.BotExecuteResponse, error) {
+	// Never closed: botReturnResult may still run after this returns (ctx
+	// cancelled mid-fork), and a send on a closed channel killed the process
+	// ("panic: send on closed channel", botReturnResult). The buffer holds the
+	// one result we wait for; it is garbage-collected with the call.
 	funcResp := make(chan workflow.BotExecuteResponse, 1)
-	defer close(funcResp)
 
-	scope.handler = scope.handler.AddApplications(map[string]*Application{
+	// A handler of its own for this call, not written back to scope.handler:
+	// the model can call several functions at once (or a function and a
+	// timeout event), and with a shared handler one call's returnResult wrote
+	// into another call's channel.
+	handler := scope.handler.AddApplications(map[string]*Application{
 		"returnResult": {
 			AllowNoConnect: false,
 			Handler:        r.doExecute(r.botReturnResult),
@@ -241,7 +268,8 @@ func (r *router) executeAndGetResponse(ctx context.Context, scope *Flow, conn mo
 	// This router is specific to the callback execution context.
 
 	forkedScope := scope.Fork(forkName, actions)
-	Route(ctx, forkedScope, scope.handler)
+	forkedScope.handler = handler
+	Route(ctx, forkedScope, handler)
 
 	// Wait for the result.
 	select {

@@ -1,6 +1,7 @@
 package im
 
 import (
+	"context"
 	"errors"
 	"strings"
 	"time"
@@ -22,8 +23,25 @@ type ConnectionStore struct {
 	conns *expirable.LRU[string, *Connection]
 }
 
+func onEvict(_ string, value *Connection) {
+	if value == nil || value.Ended() {
+		return
+	}
+
+	go func(c *Connection) {
+		c.Stop(errors.New("im: connection evicted from cache"))
+
+		ctx, cancel := context.WithTimeout(context.Background(), time.Second*5)
+		defer cancel()
+
+		if err := c.ReportFlowLost(ctx); err != nil {
+			c.Log().Error("im: reporting flow lost on cache evict", wlog.Err(err))
+		}
+	}(value)
+}
+
 func NewConnectionStore(log *wlog.Logger) *ConnectionStore {
-	conns := expirable.NewLRU[string, *Connection](cacheClientsSize, nil, cacheExpire)
+	conns := expirable.NewLRU[string, *Connection](cacheClientsSize, onEvict, cacheExpire)
 
 	return &ConnectionStore{
 		log:   log,

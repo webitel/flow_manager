@@ -36,8 +36,8 @@ func Init(fm *app.FlowManager, fr flow.Router) {
 	fm.IMRouter = router
 }
 
-func (r *Router) GlobalVariable(domainId int64, name string) string {
-	return r.fm.SchemaVariable(context.TODO(), domainId, name)
+func (r *Router) GlobalVariable(conn model.Connection, name string) string {
+	return r.fm.SchemaVariable(context.TODO(), conn, name)
 }
 
 func (r *Router) Handle(conn model.Connection) *model.AppError {
@@ -99,6 +99,17 @@ func beginConversation(ctx context.Context, conversationCh chan<- string, errCh 
 	}
 }
 
+func updateConversationID(ctx context.Context, conv Dialog) {
+	go func(ctx context.Context, conv Dialog) {
+		ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), time.Second*5)
+		defer cancel()
+
+		if err := conv.UpdateConversationID(ctx); err != nil {
+			conv.Log().Error("updating conversation id in db after im-thread sync", wlog.Err(err))
+		}
+	}(ctx, conv)
+}
+
 func (r *Router) runSchema(conn model.Connection, conv Dialog, shId int, ctx context.Context) *model.AppError {
 	var (
 		routing           *model.Routing
@@ -121,6 +132,10 @@ func (r *Router) runSchema(conn model.Connection, conv Dialog, shId int, ctx con
 	}
 
 	if err != nil {
+		if id := conv.CompleteId(); id != "" {
+			conv.Complete(id, true)
+		}
+
 		return err
 	}
 
@@ -146,6 +161,8 @@ func (r *Router) runSchema(conn model.Connection, conv Dialog, shId int, ctx con
 		conn.Set(ctx, model.Variables{
 			model.IMVariableConversationID: conversation,
 		})
+
+		updateConversationID(ctx, conv)
 	case err := <-conversationErrCh:
 		conv.Log().Error("beginning conversation", wlog.Err(err), wlog.String("thread_id", conv.ThreadId()))
 	}
@@ -204,7 +221,7 @@ func finishNaturally(conv Dialog) bool {
 	// Природний кінець схеми → pop зі стека контролю. Для owner-бота
 	// thread-service робить CompleteBotControl no-op.
 	if id := conv.CompleteId(); id != "" {
-		conv.Complete(id)
+		conv.Complete(id, false)
 	}
 
 	// Локально повертаємо контроль на призупинену джерельну схему (якщо ця була
