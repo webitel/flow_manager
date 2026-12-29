@@ -17,6 +17,7 @@ import (
 	"github.com/webitel/webitel-go-kit/infra/httpproxy"
 	otelhealth "github.com/webitel/webitel-go-kit/infra/otel/instrumentation/health"
 	otelsdk "github.com/webitel/webitel-go-kit/infra/otel/sdk"
+	"github.com/webitel/webitel-go-kit/pkg/logging/redact"
 	"github.com/webitel/webitel-go-kit/pkg/presign"
 	"github.com/webitel/wlog"
 
@@ -164,6 +165,7 @@ func NewFlowManager() (outApp *FlowManager, outErr error) {
 		}
 	}
 
+	redact.SetPolicy(redact.Policy{Off: config.Log.Redact != nil && !*config.Log.Redact})
 	fm.log = wlog.NewLogger(logConfig)
 
 	fm.callWatcher = NewCallWatcher(fm)
@@ -480,6 +482,12 @@ func (f *FlowManager) Log() *wlog.Logger {
 
 func (f *FlowManager) Callback() *CallbackResolver {
 	return f.cbr
+}
+
+// ImVoip resolves IM contacts to the SIP route ; nil when the IM server is not configured.
+func (f *FlowManager) ImVoip() model.ImVoipResolver {
+	r, _ := f.imServer.(model.ImVoipResolver)
+	return r
 }
 
 func (f *FlowManager) Meeting() *meeting.Client {

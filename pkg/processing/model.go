@@ -58,6 +58,7 @@ type SelectOption struct {
 	Final   bool   `json:"final"`
 }
 
+//nolint:tagliatelle // schema argument names, shared with the flow editor
 type FormView struct {
 	Component string `json:"component"`
 
@@ -68,12 +69,15 @@ type FormView struct {
 	CurrentTime   bool           `json:"currentTime,omitempty"`   // wt-datetimepicker
 	Options       []SelectOption `json:"options,omitempty"`       // wt-select
 	Multiple      bool           `json:"multiple,omitempty"`      // wt-select
+	DependsOn     string         `json:"dependsOn,omitempty"`     // wt-select, form-select-from-object
+	ParentValue   string         `json:"parentValue,omitempty"`   // wt-select
 	Color         string         `json:"color,omitempty"`         // form-text
 	Collapsible   bool           `json:"collapsible,omitempty"`   // form-text
 	EnableCopying bool           `json:"enableCopying,omitempty"` // form-text
 	Output        string         `json:"output,omitempty"`        // "rich-text-editor"
 	Height        any            `json:"height,omitempty"`        // form-i-frame
 	Variable      string         `json:"variable,omitempty"`      // form-select-from-object
+	FilterField   string         `json:"filterField,omitempty"`   // form-select-from-object
 	Object        *struct {
 		Fields []string `json:"fields"`
 		Source struct {

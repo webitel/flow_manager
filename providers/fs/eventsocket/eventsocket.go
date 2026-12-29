@@ -26,9 +26,9 @@ import (
 	"log"
 	"net"
 	"net/url"
-	"sort"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"time"
 )
 
@@ -44,17 +44,33 @@ var errTimeout = errors.New("Timeout")
 // Connection is the event socket connection handler.
 type Connection struct {
 	conn          net.Conn
+	in            *receiveReader
 	reader        *bufio.Reader
 	textreader    *fs_reader.Reader
 	err           chan error
 	cmd, api, evt chan *Event
 }
 
+type receiveReader struct {
+	io.Reader
+	received atomic.Bool
+}
+
+func (r *receiveReader) Read(p []byte) (int, error) {
+	n, err := r.Reader.Read(p)
+	if n > 0 {
+		r.received.Store(true)
+	}
+	return n, err
+}
+
 // newConnection allocates a new Connection and initialize its buffers.
 func newConnection(c net.Conn) *Connection {
+	in := &receiveReader{Reader: c}
 	h := Connection{
 		conn:   c,
-		reader: bufio.NewReaderSize(c, bufferSize),
+		in:     in,
+		reader: bufio.NewReaderSize(in, bufferSize),
 		err:    make(chan error, 1),
 		cmd:    make(chan *Event),
 		api:    make(chan *Event),
@@ -78,7 +94,6 @@ type HandleFunc func(*Connection)
 //
 //	func handler(c *eventsocket.Connection) {
 //		ev, err := c.Send("connect") // must always start with this
-//		ev.PrettyPrint()             // print event to the console
 //		...
 //		c.Send("myevents")
 //		for {
@@ -122,7 +137,6 @@ func Listen(srv net.Listener, fn HandleFunc) error {
 //	ev, _ := c.Send("events plain ALL") // or events json ALL
 //	for {
 //		ev, _ = c.ReadEvent()
-//		ev.PrettyPrint()
 //		...
 //	}
 func Dial(addr, passwd string) (*Connection, error) {
@@ -264,6 +278,11 @@ func (h *Connection) RemoteAddr() net.Addr {
 	return h.conn.RemoteAddr()
 }
 
+// Received reports whether the peer has sent any data on the connection.
+func (h *Connection) Received() bool {
+	return h.in.received.Load()
+}
+
 // Close terminates the connection.
 func (h *Connection) Close() {
 	h.conn.Close()
@@ -349,6 +368,13 @@ func (h *Connection) Send(command string) (*Event, error) {
 
 	_, err = fmt.Fprintf(h.conn, "%s\r\n\r\n", command)
 	if err != nil {
+		if errors.Is(err, net.ErrClosed) {
+			select {
+			case readErr := <-h.err:
+				return nil, readErr
+			default:
+			}
+		}
 		return nil, err
 	}
 
@@ -542,19 +568,4 @@ func (r *Event) GetInt(key string) (int, error) {
 		return 0, err
 	}
 	return n, nil
-}
-
-// PrettyPrint prints Event headers and body to the standard output.
-func (r *Event) PrettyPrint() {
-	var keys []string
-	for k := range r.Header {
-		keys = append(keys, k)
-	}
-	sort.Strings(keys)
-	for _, k := range keys {
-		fmt.Printf("%s: %#v\n", k, r.Header[k])
-	}
-	if r.Body != "" {
-		fmt.Printf("BODY: %#v\n", r.Body)
-	}
 }

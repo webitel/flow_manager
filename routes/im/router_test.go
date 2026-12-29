@@ -19,8 +19,9 @@ type recordingDialog struct {
 func (d *recordingDialog) IsTerminating() bool { return d.terminating }
 func (d *recordingDialog) MarkCompleted()      { d.calls = append(d.calls, "mark-completed") }
 func (d *recordingDialog) CompleteId() string  { return d.completeID }
-func (d *recordingDialog) Complete(id string)  { d.calls = append(d.calls, "complete:"+id) }
-func (d *recordingDialog) ResumeParent()       { d.calls = append(d.calls, "resume-parent") }
+func (d *recordingDialog) Complete(id string, failed bool) { d.calls = append(d.calls, "complete:"+id) }
+
+func (d *recordingDialog) ResumeParent() { d.calls = append(d.calls, "resume-parent") }
 
 func TestFinishNaturally(t *testing.T) {
 	tests := []struct {

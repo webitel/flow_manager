@@ -10,11 +10,15 @@ import (
 	"net/http"
 	"regexp"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/webitel/wlog"
 
 	"github.com/webitel/flow_manager/model"
 )
+
+// minHiddenResult is the length from which a result made of a hidden value is hidden too.
+const minHiddenResult = 8
 
 type StringArgs struct {
 	SetVar string        `json:"setVar"`
@@ -63,7 +67,7 @@ func (r *router) stringApp(ctx context.Context, scope *Flow, c model.Connection,
 		value = sha512Fn(argv.Data)
 		break
 	case "gomatch":
-		value = match(argv.Data, GetTopStringArg(argv.Args))
+		value = match(c.Log(), argv.Data, GetTopStringArg(argv.Args))
 		break
 	default:
 		vm := scope.GetVm()
@@ -99,6 +103,10 @@ func (r *router) stringApp(ctx context.Context, scope *Flow, c model.Connection,
 		}
 
 		value = v.String()
+	}
+
+	if utf8.RuneCountInString(value) >= minHiddenResult && c.Log().Hides(argv.Data) {
+		model.Hide(c, argv.SetVar, value)
 	}
 
 	return c.Set(context.Background(), map[string]interface{}{
@@ -143,10 +151,10 @@ func sha512Fn(data string) string {
 	return fmt.Sprintf("%x", sha512.Sum512([]byte(data)))
 }
 
-func match(s string, expr string) string {
+func match(log *wlog.Logger, s, expr string) string {
 	r, err := regexp.Compile(expr)
 	if err != nil {
-		wlog.Error(fmt.Sprintf("expression %s, error: %s", expr, err.Error()))
+		log.Error(fmt.Sprintf("expression %s, error: %s", expr, err.Error()))
 		return ""
 	}
 

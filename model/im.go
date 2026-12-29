@@ -5,6 +5,14 @@ import (
 	"time"
 )
 
+type IMVariableScope string
+
+const (
+	IMVariableScopeDefault      IMVariableScope = ""
+	IMVariableScopeConversation IMVariableScope = "conversation"
+	IMVariableScopeThread       IMVariableScope = "thread"
+)
+
 const (
 	IMEventTypeMessage            string = "message"
 	IMEventTypeCallback           string = "callback"
@@ -55,7 +63,7 @@ type IMDialog interface {
 	Stop(err error)
 	// MarkCompleted records that the schema reached its natural end.
 	MarkCompleted()
-	Complete(id string)
+	Complete(id string, failed bool)
 	CompleteId() string
 	RunContext() context.Context
 	ResumeChan() <-chan struct{}
@@ -76,7 +84,7 @@ type IMDialog interface {
 	SendFile(ctx context.Context, text string, f *File, kind string) (Response, *AppError)
 	SendMenu(ctx context.Context, menu *ChatMenuArgs) (Response, *AppError)
 	ReceiveMessage(ctx context.Context, name string, timeout, messageTimeout int) ([]string, *AppError)
-	Export(ctx context.Context, vars []string) (Response, *AppError)
+	Export(ctx context.Context, vars []string, scope IMVariableScope) (Response, *AppError)
 	UnSet(ctx context.Context, varKeys []string) (Response, *AppError)
 	TreadInfo() ThreadInfo
 	GetQueueKey() *InQueueKey
@@ -89,6 +97,9 @@ type IMDialog interface {
 	SetConversationID(id string)
 	ConversationID() string
 	StartMessageID() string
+	ReportFlowLostBatch(ctx context.Context, batch []*ReportFlowLost) *AppError
+	ReportFlowLost(ctx context.Context) *AppError
+	UpdateConversationID(ctx context.Context) *AppError
 }
 
 type AuthSessionQuery struct {
@@ -237,9 +248,45 @@ type MessageFile struct {
 }
 
 type SystemIMMessage struct {
-	Type string `json:"type,omitempty"`
-	Sub  int    `json:"sub"`
+	Type     string         `json:"type,omitempty"`
+	Sub      int            `json:"sub"`
+	Metadata map[string]any `json:"metadata,omitempty"`
 }
+
+// MetadataString returns the metadata value under key as a string, or "" when the key is
+// absent or not a string.
+func (s *SystemIMMessage) MetadataString(key string) string {
+	if s == nil {
+		return ""
+	}
+
+	if v, ok := s.Metadata[key].(string); ok {
+		return v
+	}
+
+	return ""
+}
+
+// IMSystemTypeIdentityLinked is the system message im-thread writes into the surviving thread
+// when a guest (anonymous) client logs in and its thread membership is handed over to the
+// authenticated contact. The metadata carries the IMIdentityLinked* keys below.
+const IMSystemTypeIdentityLinked string = "identity_linked"
+
+// Metadata keys of an IMSystemTypeIdentityLinked system message.
+const (
+	IMIdentityLinkedSourceMemberID  string = "source_member_id"
+	IMIdentityLinkedSourceSub       string = "source_sub"
+	IMIdentityLinkedTargetMemberID  string = "target_member_id"
+	IMIdentityLinkedTargetContactID string = "target_contact_id"
+	IMIdentityLinkedTargetSub       string = "target_sub"
+	IMIdentityLinkedTargetIss       string = "target_iss"
+	IMIdentityLinkedTargetName      string = "target_name"
+)
+
+// IMEventRoleOwner is the thread role of an owner as carried by im-delivery message events
+// (from.role): im-thread's own numbering, where owner is 4. It differs from the gateway API
+// ThreadRole enum (ROLE_OWNER = 3).
+const IMEventRoleOwner int = 4
 
 func (m Message) GetConversationID() string { return m.ConversationID }
 func (m Message) GetThreadID() string       { return m.ThreadID }
@@ -263,6 +310,7 @@ type ImEndpoint struct {
 	Name     string `json:"name"`
 	MemberID string `json:"member_id"`
 	Role     int    `json:"role"`
+	IsBot    bool   `json:"is_bot"`
 }
 
 func (e *ImEndpoint) GateType() IMGateType { return IMGateTypeFromString(e.Issuer) }
@@ -303,3 +351,9 @@ func (b BotControlReleased) MessageID() string         { return "" }
 func (b BotControlReleased) Sender() ImEndpoint        { return ImEndpoint{} }
 func (b BotControlReleased) Receivers() []ImEndpoint   { return nil }
 func (b BotControlReleased) Message() Message          { return Message{} }
+
+type ReportFlowLost struct {
+	ThreadID       string `json:"thread_id" db:"thread_id"`
+	ConversationID string `json:"conversation_id" db:"conversation_id"`
+	MemberID       string `json:"member_id" db:"member_id"`
+}

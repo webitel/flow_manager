@@ -12,7 +12,6 @@ import (
 	"net"
 	"net/http"
 	"net/smtp"
-	"os"
 	"strings"
 	"sync"
 	"time"
@@ -139,10 +138,6 @@ func (p *Profile) clientLogin() *model.AppError {
 		return model.NewAppError("Email", "email.dial.app_err", nil, err.Error(), http.StatusInternalServerError)
 	}
 
-	if p.server.debug {
-		p.client.SetDebug(os.Stdout)
-	}
-
 	if p.authMethod == model.MailAuthTypeOAuth2 {
 		var ok bool
 
@@ -189,7 +184,22 @@ func (p *Profile) clientLogin() *model.AppError {
 	p.log.Debug("logged in")
 	p.logged = true
 
+	if p.server.debug {
+		p.client.SetDebug(debugWriter{log: p.log})
+	}
+
 	return nil
+}
+
+// debugWriter writes the IMAP session to the log.
+type debugWriter struct {
+	log *wlog.Logger
+}
+
+func (w debugWriter) Write(data []byte) (int, error) {
+	w.log.Debug("imap session", wlog.String("data", string(data)))
+
+	return len(data), nil
 }
 
 func (p *Profile) Logout() *model.AppError {
