@@ -3,7 +3,9 @@ package app
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"fmt"
+
 	"github.com/webitel/flow_manager/model"
 
 	"github.com/webitel/wlog"
@@ -31,7 +33,7 @@ func (f *FlowManager) SchemaVariable(ctx context.Context, conn model.Connection,
 	v, ok := variableCache.Get(key)
 	if !ok {
 		v, _, _ = variableGroup.Do(key, func() (any, error) {
-			return f.schemaVariable(key, domainId, name), nil
+			return f.loadSchemaVariable(key, domainId, name), nil
 		})
 	}
 
@@ -71,43 +73,47 @@ func (f *FlowManager) SetSchemaVariable(ctx context.Context, domainId int64, var
 	return nil
 }
 
-func (f *FlowManager) schemaVariable(key string, domainId int64, name string) schemaVariable {
-	sb, err := f.Store.Schema().GetVariable(domainId, name)
+func (f *FlowManager) loadSchemaVariable(key string, domainID int64, name string) schemaVariable {
+	sb, err := f.Store.Schema().GetVariable(domainID, name)
 	if err != nil {
-		wlog.Error(fmt.Sprintf("get schema variable error: %s", err.Error()))
+		wlog.Error("getting schema variable from store", wlog.Err(err), wlog.String("name", name))
+
 		return schemaVariable{}
 	}
 
+	var value string
 	if sb.Encrypt {
-		b, err2 := f.cert.DecryptBytes(sb.Value)
-		if err2 != nil {
-			wlog.Error(fmt.Sprintf("decrypt schema variable error: %s", err2.Error()))
+		raw, err := f.cert.DecryptBytes(sb.Value)
+		if err != nil {
+			wlog.Error("decrypting schema variable", wlog.Err(err), wlog.String("name", name))
+
 			return schemaVariable{}
 		}
-		val := schemaVariable{value: removeQuote(b), encrypted: true}
-		variableCache.AddWithDefaultExpires(key, val)
-		return val
+
+		value = decodeDecryptedVariableValue(raw)
 	} else {
-		val := schemaVariable{value: removeQuote(sb.Value)}
-		variableCache.AddWithDefaultExpires(key, val)
-		return val
+		value = string(sb.Value)
 	}
+
+	schVar := schemaVariable{
+		value:     value,
+		encrypted: sb.Encrypt,
+	}
+
+	variableCache.AddWithDefaultExpires(key, schVar)
+
+	return schVar
 }
 
-func removeQuote(text []byte) string {
-	l := len(text)
-	if l < 2 {
-		return string(text)
+func decodeDecryptedVariableValue(raw []byte) string {
+	if l := len(raw); l < 2 || raw[0] != '"' || raw[l-1] != '"' {
+		return string(raw)
 	}
 
-	if text[0] == '"' {
-		text = text[1:]
-		l = l - 1
+	var s string
+	if err := json.Unmarshal(raw, &s); err != nil {
+		return string(raw)
 	}
 
-	if text[l-1] == '"' {
-		text = text[:l-1]
-	}
-
-	return string(text)
+	return s
 }
