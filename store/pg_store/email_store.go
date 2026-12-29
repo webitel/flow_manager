@@ -2,7 +2,9 @@ package sqlstore
 
 import (
 	"context"
+	"database/sql"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"strings"
 
@@ -21,6 +23,56 @@ type SqlEmailStore struct {
 func NewSqlEmailStore(sqlStore SqlStore) store.EmailStore {
 	st := &SqlEmailStore{sqlStore}
 	return st
+}
+
+func (s *SqlEmailStore) LastBridged(ctx context.Context, domainId int64, number, hours string, queueIds []int, mapRes model.Variables) (model.Variables, *model.AppError) {
+	result := make(model.Variables, len(mapRes))
+	for name, value := range mapRes {
+		field, ok := value.(string)
+		if !ok || (field != "agent_id" && field != "extension" && field != "queue_id") {
+			continue // unknown fields are skipped, as for calls and chats
+		}
+		result[name] = ""
+	}
+	number = model.NormalizeEmailRoutingAddress(number)
+	if number == "" || len(result) == 0 {
+		return result, nil
+	}
+
+	var agentId, extension, queueId string
+	err := s.GetReplica().WithContext(ctx).QueryRow(`select h.agent_id::text, coalesce(u.extension, ''), coalesce(h.queue_id::text, '')
+from (
+    select agent_id, queue_id
+    from call_center.cc_member_attempt_history
+    where domain_id = $1 and channel = 'email'
+        and leaving_at is not null
+        and leaving_at > now() - ($3::varchar || ' hours')::interval
+        and destination->>'destination' = $2
+        and ($4::int[] is null or queue_id = any($4::int[]))
+        and bridged_at is not null and agent_id is not null
+        and result in ('processed', 'processing_timeout')
+        -- History has no FK to cc_agent: skip deleted agents before limit 1.
+        and exists (select 1 from call_center.cc_agent a
+            where a.id = cc_member_attempt_history.agent_id and a.domain_id = $1)
+    order by leaving_at desc, id desc
+    limit 1
+) h
+join call_center.cc_agent a on a.id = h.agent_id and a.domain_id = $1
+left join directory.wbt_user u on u.id = a.user_id and u.dc = $1`,
+		domainId, number, hours, pq.Array(queueIds)).Scan(&agentId, &extension, &queueId)
+	if errors.Is(err, sql.ErrNoRows) {
+		return result, nil
+	}
+	if err != nil {
+		return nil, model.NewAppError("SqlEmailStore.LastBridged", "store.sql_email.get_last_bridged.app_error", nil,
+			err.Error(), extractCodeFromErr(err))
+	}
+
+	fields := map[string]string{"agent_id": agentId, "extension": extension, "queue_id": queueId}
+	for name := range result {
+		result[name] = fields[mapRes[name].(string)]
+	}
+	return result, nil
 }
 
 func (s *SqlEmailStore) ProfileTaskFetch(node string) ([]*model.EmailProfileTask, *model.AppError) {

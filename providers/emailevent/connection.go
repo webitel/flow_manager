@@ -19,31 +19,40 @@ import (
 
 // Connection hands one Inbox event to the email router.
 type Connection struct {
-	mu        sync.RWMutex
-	event     *InboundMessage
-	nodeId    string
-	schemaId  int
-	variables model.Variables
-	ctx       context.Context //nolint:containedctx // Context(); cancelled by Close
-	cancel    context.CancelFunc
-	log       *wlog.Logger
+	mu                 sync.RWMutex
+	event              *InboundMessage
+	initialFromAddress string
+	nodeId             string
+	schemaId           int
+	variables          model.Variables
+	ctx                context.Context //nolint:containedctx // Context(); cancelled by Close
+	cancel             context.CancelFunc
+	log                *wlog.Logger
 	// onClose runs once: when the Flow ends or its launch fails.
 	onClose   func()
 	closeOnce sync.Once
 }
 
+// maxRoutingAddressSize is the RFC 5321 mailbox limit; webitel-emails cuts only longer addresses.
+const maxRoutingAddressSize = 254
+
 // NewConnection needs an event with flow_id. ctx belongs to the server, so the
 // Flow outlives the worker.
 func NewConnection(ctx context.Context, nodeId string, event *InboundMessage, log *wlog.Logger) *Connection {
 	ctx, cancel := context.WithCancel(ctx)
+	var from string
+	if len(event.Snapshot.From) != 0 && len(event.Snapshot.From[0].Address) <= maxRoutingAddressSize {
+		from = model.NormalizeEmailRoutingAddress(event.Snapshot.From[0].Address)
+	}
 
 	return &Connection{
-		event:     event,
-		nodeId:    nodeId,
-		schemaId:  int(*event.FlowId),
-		variables: variables(event),
-		ctx:       ctx,
-		cancel:    cancel,
+		event:              event,
+		initialFromAddress: from,
+		nodeId:             nodeId,
+		schemaId:           int(*event.FlowId),
+		variables:          variables(event),
+		ctx:                ctx,
+		cancel:             cancel,
 		log: log.With(
 			wlog.Namespace("context"),
 			wlog.String("email_event_id", event.EventId),
@@ -130,6 +139,10 @@ func (c *Connection) EventId() string {
 
 func (c *Connection) ThreadId() int64 {
 	return c.event.ThreadId
+}
+
+func (c *Connection) InitialFromAddress() string {
+	return c.initialFromAddress
 }
 
 func (c *Connection) SchemaId() int {

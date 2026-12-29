@@ -109,6 +109,17 @@ type EmailConnection interface {
 	Email() *Email
 }
 
+// EmailEventConnection is an EmailConnection of an email-service event, not of IMAP.
+type EmailEventConnection interface {
+	EmailConnection
+	EventId() string
+}
+
+// NormalizeEmailRoutingAddress is the routing key of an address parsed by webitel-emails.
+func NormalizeEmailRoutingAddress(address string) string {
+	return strings.ToLower(strings.TrimSpace(address))
+}
+
 // EmailEventLauncher starts the Flow of an email-service event; nil means its
 // goroutine runs, and conn is closed once flow.Route returns.
 type EmailEventLauncher interface {
