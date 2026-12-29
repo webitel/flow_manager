@@ -54,7 +54,11 @@ func (r *router) Js(ctx context.Context, scope *Flow, conn model.Connection, arg
 	go func() {
 		defer func() {
 			if caught := recover(); caught != nil {
-				wlog.Error(errTimeout.Error())
+				if caught == errTimeout {
+					wlog.Error(errTimeout.Error())
+				} else {
+					wlog.Error(fmt.Sprintf("js: recovered panic: %v", caught))
+				}
 			}
 		}()
 		result := jsResult{}
@@ -69,8 +73,19 @@ func (r *router) Js(ctx context.Context, scope *Flow, conn model.Connection, arg
 
 	select {
 	case <-time.After(1 * time.Second):
-		vm.Interrupt <- func() {
+		// The script is still running on vm, and the next steps must not
+		// share that VM: otto is not safe for concurrent use, and an interrupt
+		// the script does not read (it ended just now, or it is blocked in a
+		// Go callback) would fire in the next if/while/math/string on the
+		// same VM, outside any recover, and kill the process ("panic: timeout
+		// [recovered, repanicked]"). The scope gets a fresh VM; this one is
+		// interrupted and left to the script's goroutine.
+		scope.dropVm(vm)
+		select {
+		case vm.Interrupt <- func() {
 			panic(errTimeout)
+		}:
+		default: // an interrupt is already queued
 		}
 		return nil, model.NewAppError("Flow.Js", "flow.js.runtime_err", nil, errTimeout.Error(), http.StatusBadRequest)
 	case result = <-runtime:

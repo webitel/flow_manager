@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"maps"
+	"runtime/debug"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -22,9 +23,21 @@ func Do(f func(result *model.Result)) model.ResultChannel {
 
 	go func() {
 		result := model.Result{}
+		defer func() {
+			// One step that panics must fail that step only: unrecovered, it
+			// took the whole process down and every call in it, and no
+			// disconnected trigger ran for them.
+			if caught := recover(); caught != nil {
+				wlog.Error(fmt.Sprintf("flow: recovered panic in application: %v", caught),
+					wlog.String("stack", string(debug.Stack())),
+				)
+				result.Res = nil
+				result.Err = model.NewInternalError("flow.application.panic", fmt.Sprint(caught))
+			}
+			storeChannel <- result
+			close(storeChannel)
+		}()
 		f(&result)
-		storeChannel <- result
-		close(storeChannel)
 	}()
 	return storeChannel
 }

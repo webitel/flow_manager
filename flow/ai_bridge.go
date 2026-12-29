@@ -224,13 +224,14 @@ func (r *router) botReturnResult(ctx context.Context, scope *Flow, conn model.Co
 		}
 	}
 
-	go func() {
-		select {
-		case chanResult <- result:
-		case <-ctx.Done():
-			return
-		}
-	}()
+	// chanResult has room for exactly one result and is never closed, so a
+	// non-blocking send cannot panic or park a goroutine. A second
+	// returnResult in the same function call is dropped.
+	select {
+	case chanResult <- result:
+	default:
+		conn.Log().Warn("bot function result already returned, dropping another one")
+	}
 
 	return model.CallResponseOK, nil
 }
@@ -238,10 +239,17 @@ func (r *router) botReturnResult(ctx context.Context, scope *Flow, conn model.Co
 // executeAndGetResponse is a helper to run a sub-flow (fork) for a function or timeout
 // and wait for its result via the 'returnResult' application.
 func (r *router) executeAndGetResponse(ctx context.Context, scope *Flow, conn model.Connection, forkName string, actions model.Applications) (*workflow.BotExecuteResponse, error) {
+	// Never closed: botReturnResult may still run after this returns (ctx
+	// cancelled mid-fork), and a send on a closed channel killed the process
+	// ("panic: send on closed channel", botReturnResult). The buffer holds the
+	// one result we wait for; it is garbage-collected with the call.
 	funcResp := make(chan workflow.BotExecuteResponse, 1)
-	defer close(funcResp)
 
-	scope.handler = scope.handler.AddApplications(map[string]*Application{
+	// A handler of its own for this call, not written back to scope.handler:
+	// the model can call several functions at once (or a function and a
+	// timeout event), and with a shared handler one call's returnResult wrote
+	// into another call's channel.
+	handler := scope.handler.AddApplications(map[string]*Application{
 		"returnResult": {
 			AllowNoConnect: false,
 			Handler:        r.doExecute(r.botReturnResult),
@@ -260,7 +268,8 @@ func (r *router) executeAndGetResponse(ctx context.Context, scope *Flow, conn mo
 	// This router is specific to the callback execution context.
 
 	forkedScope := scope.Fork(forkName, actions)
-	Route(ctx, forkedScope, scope.handler)
+	forkedScope.handler = handler
+	Route(ctx, forkedScope, handler)
 
 	// Wait for the result.
 	select {

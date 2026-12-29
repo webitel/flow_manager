@@ -8,18 +8,20 @@ import (
 )
 
 func (f *Flow) initVm() {
-	f.vm = otto.New()
+	// The callbacks capture vm, not f.vm: after a js timeout the scope drops
+	// its VM (dropVm) while the script may still be running on it.
+	vm := otto.New()
+	vm.Interrupt = make(chan func(), 1) // The buffer prevents blocking
+	f.vm = vm
 
-	f.vm.Interrupt = make(chan func(), 1) // The buffer prevents blocking
-
-	err := f.vm.Set("_getChannelVar", func(call otto.FunctionCall) otto.Value {
+	err := vm.Set("_getChannelVar", func(call otto.FunctionCall) otto.Value {
 		if f.Connection == nil {
 			// error
 			return otto.Value{}
 		}
 
 		v, _ := f.Connection.Get(call.Argument(0).String())
-		res, err := f.vm.ToValue(v)
+		res, err := vm.ToValue(v)
 		if err != nil {
 			return otto.Value{}
 		}
@@ -29,13 +31,13 @@ func (f *Flow) initVm() {
 		wlog.Error(fmt.Sprintf("connection init VM error: %s", err.Error()))
 	}
 
-	err = f.vm.Set("_getGlobalVar", func(call otto.FunctionCall) otto.Value {
+	err = vm.Set("_getGlobalVar", func(call otto.FunctionCall) otto.Value {
 		if f.Connection == nil {
 			// error
 			return otto.Value{}
 		}
 		v := f.router.GlobalVariable(f.Connection, call.Argument(0).String())
-		res, err := f.vm.ToValue(v)
+		res, err := vm.ToValue(v)
 		if err != nil {
 			return otto.Value{}
 		}
@@ -45,9 +47,9 @@ func (f *Flow) initVm() {
 		wlog.Error(fmt.Sprintf("connection init VM error: %s", err.Error()))
 	}
 
-	err = f.vm.Set("_LocalDateParameters", func(call otto.FunctionCall) otto.Value {
+	err = vm.Set("_LocalDateParameters", func(call otto.FunctionCall) otto.Value {
 		t := f.Now()
-		res, err := f.vm.ToValue([]int{t.Year(), int(t.Month()), t.Day(), t.Hour(), t.Minute(), t.Second()})
+		res, err := vm.ToValue([]int{t.Year(), int(t.Month()), t.Day(), t.Hour(), t.Minute(), t.Second()})
 		if err != nil {
 			return otto.Value{}
 		}
@@ -70,4 +72,16 @@ func (f *Flow) GetVm() *otto.Otto {
 
 	f.initVm()
 	return f.vm
+}
+
+// dropVm detaches vm from the scope if it is still the scope's VM, so the
+// next GetVm builds a fresh one. Used when a script timed out and keeps running
+// on vm.
+func (f *Flow) dropVm(vm *otto.Otto) {
+	f.Lock()
+	defer f.Unlock()
+
+	if f.vm == vm {
+		f.vm = nil
+	}
 }
