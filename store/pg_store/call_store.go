@@ -106,12 +106,14 @@ on conflict (id)
 
 // TODO race... fix remove
 func (s SqlCallStore) SetState(call *model.CallAction) *model.AppError {
-	_, err := s.GetMaster().Exec(`insert into call_center.cc_calls(id, state, timestamp, app_id, domain_id)
-values (:Id::uuid, :State, to_timestamp(:Timestamp::double precision /1000), :AppId, :DomainId)
+	_, err := s.GetMaster().Exec(`insert into call_center.cc_calls(id, state, timestamp, app_id, domain_id, created_at)
+values (:Id::uuid, :State, to_timestamp(:Timestamp::double precision /1000), :AppId, :DomainId,
+	to_timestamp(:Timestamp::double precision /1000))
 on conflict (id) where timestamp < to_timestamp(:Timestamp::double precision /1000) and cause isnull
     do update set
       state = EXCLUDED.state,
-      timestamp = EXCLUDED.timestamp`, map[string]any{
+      timestamp = EXCLUDED.timestamp,
+      created_at = coalesce(call_center.cc_calls.created_at, EXCLUDED.created_at)`, map[string]any{
 		"Id":        call.Id,
 		"State":     call.Event,
 		"Timestamp": call.Timestamp,
@@ -129,10 +131,11 @@ on conflict (id) where timestamp < to_timestamp(:Timestamp::double precision /10
 func (s SqlCallStore) SetHangup(call *model.CallActionHangup) *model.AppError {
 	_, err := s.GetMaster().Exec(`insert into call_center.cc_calls (id, state, timestamp, app_id, domain_id, cause,
 			sip_code, payload, hangup_by, tags, amd_result, params, talk_sec, amd_ai_result, amd_ai_logs, amd_ai_positive,
-		    schema_ids, hangup_phrase, transfer_from)
+		    schema_ids, hangup_phrase, transfer_from, created_at)
 values (:Id, :State, to_timestamp(:Timestamp::double precision /1000), :AppId, :DomainId, :Cause,
 	:SipCode, :Variables::json, :HangupBy, :Tags, :AmdResult, :Params::jsonb, coalesce(:TalkSec::int, 0), :AmdAiResult,
-	:AmdAiResultLog, :AmdAiPositive, :SchemaIds::int[], :HangupPhrase::varchar, :TransferFrom::uuid)
+	:AmdAiResultLog, :AmdAiPositive, :SchemaIds::int[], :HangupPhrase::varchar, :TransferFrom::uuid,
+	to_timestamp(:Timestamp::double precision /1000))
 on conflict (id) where timestamp <= to_timestamp(:Timestamp::double precision / 1000)
     do update set
       state = EXCLUDED.state,
@@ -150,7 +153,8 @@ on conflict (id) where timestamp <= to_timestamp(:Timestamp::double precision / 
       amd_ai_positive = EXCLUDED.amd_ai_positive,
       schema_ids = EXCLUDED.schema_ids,
       hangup_phrase = EXCLUDED.hangup_phrase,
-      transfer_from = coalesce(call_center.cc_calls.transfer_from, EXCLUDED.transfer_from)
+      transfer_from = coalesce(call_center.cc_calls.transfer_from, EXCLUDED.transfer_from),
+      created_at = coalesce(call_center.cc_calls.created_at, EXCLUDED.created_at)
      `, map[string]any{
 		"Id":             call.Id,
 		"State":          call.Event,
@@ -221,13 +225,14 @@ func (s SqlCallStore) MoveToHistory() ([]model.MissedCall, *model.AppError) {
 		hangup_at = now() - interval '2s',
 		hangup_by = 'service',
 		cause = 'MEDIA_TIMEOUT'
-	where hangup_at isnull and cause isnull and heartbeat < now() - (((params->>'heartbeat')::int * 3) || ' sec')::interval),
+	where hangup_at is null and cause is null and heartbeat < now() - (((params->>'heartbeat')::int * 3) || ' sec')::interval),
 del_calls as materialized (
     select *
     from call_center.cc_calls c
         where c.hangup_at < now() - '1 sec'::interval
-            and c.direction notnull
-            and not exists(select 1 from call_center.cc_calls cc where case when c.parent_id notnull then cc.id = c.parent_id else cc.parent_id = c.id and cc.hangup_at isnull and c.direction notnull  end )
+            and c.direction is not null
+            and not exists(select 1 from call_center.cc_calls cc where cc.id = c.parent_id)
+            and not exists(select 1 from call_center.cc_calls cc where cc.parent_id = case when c.parent_id is null then c.id end and cc.hangup_at is null)
             and not exists(select 1 from call_center.cc_member_attempt att where att.id = c.attempt_id )
     order by c.hangup_at asc
     for update skip locked
@@ -241,6 +246,19 @@ dd as (
         from del_calls
     )
 ),
+legs as materialized (
+    select c.id as call_id, ch.id as leg_id
+    from del_calls c join call_center.cc_calls ch on ch.parent_id = c.id
+    union
+    select c.id, ch.id
+    from del_calls c join call_center.cc_calls ch on ch.id = c.bridged_id
+    union
+    select c.id, ch.id
+    from del_calls c join call_center.cc_calls ch on ch.transfer_to = c.id
+    union
+    select c.id, ch.id
+    from del_calls c join call_center.cc_calls ch on ch.transfer_from = c.id
+),
 ins as (
     insert
 into call_center.cc_calls_history (created_at, id, direction, destination, parent_id, app_id, from_type, from_name,
@@ -252,7 +270,7 @@ into call_center.cc_calls_history (created_at, id, direction, destination, paren
                                    tags, grantee_id, "hold", user_ids, agent_ids, gateway_ids, queue_ids, team_ids, params,
 								   blind_transfer, talk_sec, amd_ai_result, amd_ai_logs, amd_ai_positive, contact_id, search_number,
   								   schema_ids, hangup_phrase, blind_transfers, attempt_ids)
-select c.created_at created_at,
+select coalesce(c.created_at, least(c.progress_at, c.answered_at, c.bridged_at, c.hangup_at)) created_at,
        c.id::uuid,
        c.direction,
        c.destination,
@@ -309,34 +327,35 @@ select c.created_at created_at,
 	   c.rattempt_ids
 from (
          select (t.r).*,
-                case when (t.r).agent_id isnull then t.agent_ids else (t.r).agent_id || t.agent_ids end agent_ids,
-                case when (t.r).user_id isnull then t.user_ids else (t.r).user_id || t.user_ids end     user_ids,
+                case when (t.r).agent_id is null then t.agent_ids else (t.r).agent_id || t.agent_ids end agent_ids,
+                case when (t.r).user_id is null then t.user_ids else (t.r).user_id || t.user_ids end     user_ids,
                 case
-                    when (t.r).gateway_id isnull then t.gateway_ids
+                    when (t.r).gateway_id is null then t.gateway_ids
                     else (t.r).gateway_id || t.gateway_ids end                                          gateway_ids,
-                case when (t.r).queue_id isnull then t.queue_ids else (t.r).queue_id || t.queue_ids end queue_ids,
-                case when (t.r).team_id isnull then t.team_ids else (t.r).team_id || t.team_ids end team_ids,
-                case when (t.r).attempt_id isnull then t.attempt_ids else (t.r).attempt_id || t.attempt_ids end rattempt_ids,
+                case when (t.r).queue_id is null then t.queue_ids else (t.r).queue_id || t.queue_ids end queue_ids,
+                case when (t.r).team_id is null then t.team_ids else (t.r).team_id || t.team_ids end team_ids,
+                case when (t.r).attempt_id is null then t.attempt_ids else (t.r).attempt_id || t.attempt_ids end rattempt_ids,
 				coalesce(t.p_vars, '{}') || coalesce((t.r).payload, '{}')  as p_vars,
 				t.search_number
          from (
                   select c::call_center.cc_calls as                                    r,
                          array_agg(distinct ch.user_id)
-                         filter ( where c.parent_id isnull and ch.user_id notnull )    user_ids,
+                         filter ( where c.parent_id is null and ch.user_id is not null )    user_ids,
                          array_agg(distinct ch.agent_id)
-                         filter ( where c.parent_id isnull and ch.agent_id notnull )   agent_ids,
+                         filter ( where c.parent_id is null and ch.agent_id is not null )   agent_ids,
                          array_agg(distinct ch.queue_id)
-                         filter ( where c.parent_id isnull and ch.queue_id notnull )   queue_ids,
+                         filter ( where c.parent_id is null and ch.queue_id is not null )   queue_ids,
                          array_agg(distinct ch.gateway_id)
-                         filter ( where c.parent_id isnull and ch.gateway_id notnull ) gateway_ids,
+                         filter ( where c.parent_id is null and ch.gateway_id is not null ) gateway_ids,
                          array_agg(distinct ch.team_id)
-                         filter ( where c.parent_id isnull and ch.team_id notnull ) team_ids,
+                         filter ( where c.parent_id is null and ch.team_id is not null ) team_ids,
                          array_agg(distinct ch.attempt_id)
-                         filter ( where c.parent_id isnull and ch.attempt_id notnull ) attempt_ids,
+                         filter ( where c.parent_id is null and ch.attempt_id is not null ) attempt_ids,
 						 call_center.jsonb_concat_agg(ch.payload) p_vars,
-						 string_agg(distinct nums.from_number, '|') filter ( where  nums.from_number != '' and nums.from_number notnull ) search_number
+						 string_agg(distinct nums.from_number, '|') filter ( where  nums.from_number != '' and nums.from_number is not null ) search_number
                   from del_calls c
-                           left join call_center.cc_calls ch on (ch.parent_id = c.id or (ch.id = c.bridged_id) or ch.transfer_to = c.id or ch.transfer_from = c.id)
+                           left join legs l on l.call_id = c.id
+                           left join call_center.cc_calls ch on ch.id = l.leg_id
 						   left join lateral (
 										select c.from_number
 										union distinct
@@ -353,14 +372,20 @@ from (
 							  group by 1
 						  ) t
      ) c
+    on conflict do nothing
     returning  id, parent_id::uuid, bridged_id, user_id, domain_id
 )
 select id, user_id, domain_id
 from ins
-where bridged_id isnull and parent_id notnull and user_id notnull`)
+where bridged_id is null and parent_id is not null and user_id is not null`)
 	if err != nil {
-		return nil, model.NewAppError("SqlCallStore.MoveToHistory", "store.sql_call.move_to_store.error", nil,
-			err.Error(), extractCodeFromErr(err))
+		return nil, model.NewAppError(
+			"SqlCallStore.MoveToHistory",
+			"store.sql_call.move_to_store.error",
+			nil,
+			err.Error(),
+			extractCodeFromErr(err),
+		)
 	}
 
 	return missedCalls, nil
