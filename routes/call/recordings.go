@@ -3,7 +3,9 @@ package call
 import (
 	"cmp"
 	"context"
+	"strconv"
 	"strings"
+	"time"
 
 	"github.com/webitel/flow_manager/flow"
 	"github.com/webitel/flow_manager/model"
@@ -23,13 +25,18 @@ const (
 	recordActionStop           string = "stop"
 	defaultRecordSessionFormat string = "mp3"
 	defaultRecordSessionMinSec int    = 2
-	recordSessionTemplate      string = "${strepoch()}_${caller_id_number}_${destination_number}"
+	recordSessionTemplate      string = "${caller_id_number}_${destination_number}"
+	recordFilePrefix           string = "recordFile_"
 	defaultRecordingVarName    string = "wbt_record_session_path"
 	defaultSysRecordingVarName string = "wbt_record_all_calls_path"
 	sysRecordSessionSuffix     string = "_auto"
 )
 
-func formatSysRecordingName() string { return recordSessionTemplate + sysRecordSessionSuffix }
+func recordEpoch() string { return strconv.FormatInt(time.Now().Unix(), 10) }
+
+func formatRecordSessionName() string { return recordEpoch() + "_" + recordSessionTemplate }
+
+func formatSysRecordingName() string { return formatRecordSessionName() + sysRecordSessionSuffix }
 
 type RecordSessionArg struct {
 	Action         string
@@ -50,7 +57,7 @@ func (a *RecordSessionArg) Normalize() {
 	}
 
 	if strings.TrimSpace(a.Name) == "" {
-		a.Name = recordSessionTemplate
+		a.Name = formatRecordSessionName()
 	}
 
 	normalizeRecordName(&a.Name)
@@ -89,7 +96,7 @@ func (a *RecordSessionArg) ToRequest(get func(string) (string, bool)) *model.Rec
 
 func (r *Router) recordFile(ctx context.Context, scope *flow.Flow, call model.Call, args any) (model.Response, *model.AppError) {
 	argv := RecordFileArg{
-		Name:          "recordFile_${strepoch()}",
+		Name:          recordFilePrefix + recordEpoch(),
 		Type:          "mp3",
 		MaxSec:        60,
 		SilenceThresh: 200,
