@@ -4,16 +4,17 @@ import (
 	"bytes"
 	"encoding/json"
 	"fmt"
-	"github.com/webitel/flow_manager/pkg/processing"
-	"google.golang.org/protobuf/encoding/protojson"
 	"net/http"
 	"reflect"
 	"strconv"
 	"strings"
 
 	"github.com/mitchellh/mapstructure"
-	"github.com/webitel/flow_manager/model"
+	"google.golang.org/protobuf/encoding/protojson"
 	"google.golang.org/protobuf/types/known/structpb"
+
+	"github.com/webitel/flow_manager/model"
+	"github.com/webitel/flow_manager/pkg/processing"
 )
 
 var jsonValueT = reflect.TypeOf(&model.JsonValue{})
@@ -90,7 +91,7 @@ func (f *Flow) parseGlobalVariables(text string) string {
 			out = f.router.GlobalVariable(f.Connection, r[1])
 		}
 
-		return
+		return out
 	})
 
 	return text
@@ -101,8 +102,8 @@ func (f *Flow) parseString(text string) string {
 	return f.Connection.ParseText(text)
 }
 
-func (f *Flow) Decode(in interface{}, out interface{}) *model.AppError {
-	var hook mapstructure.DecodeHookFuncType = func(from reflect.Type, to reflect.Type, data interface{}) (interface{}, error) {
+func (f *Flow) Decode(in, out any) *model.AppError {
+	var hook mapstructure.DecodeHookFuncType = func(from, to reflect.Type, data any) (any, error) {
 		kind := from.Kind()
 		if kind == reflect.String {
 			dataStr := f.parseString(data.(string))
@@ -128,7 +129,7 @@ func (f *Flow) Decode(in interface{}, out interface{}) *model.AppError {
 					return &pbVal, nil
 				}
 			case reflect.Slice:
-				var res interface{}
+				var res any
 				body, err := json.Marshal(data)
 				if err != nil {
 					return nil, err
@@ -155,7 +156,7 @@ func (f *Flow) Decode(in interface{}, out interface{}) *model.AppError {
 				return f.parseString(data.(string)), nil
 			case reflect.Interface:
 				return f.parseString(data.(string)), nil
-			//fixme added more types
+			// fixme added more types
 			case reflect.Int, reflect.Uint, reflect.Uint32, reflect.Uint64, reflect.Int64, reflect.Int32:
 				v := f.parseString(data.(string))
 				if v == "" {
@@ -184,19 +185,22 @@ func (f *Flow) Decode(in interface{}, out interface{}) *model.AppError {
 			}
 			if to.AssignableTo(jsonValueT) {
 				return []byte(f.parseValidJson(string(body))), nil
-
 			} else if to.AssignableTo(pbStruct) {
 				var pb structpb.Struct
-				err = protojson.Unmarshal([]byte(f.parseString(string(body))), &pb)
-				if err != nil {
+				if err = protojson.Unmarshal(
+					[]byte(f.Connection.ParseText(f.parseGlobalVariablesJSON(string(body)))),
+					&pb,
+				); err != nil {
 					return nil, err
 				}
 
 				return &pb, nil
 			} else if to.AssignableTo(pbValue) {
 				var pbVal structpb.Value
-				err = protojson.Unmarshal([]byte(f.parseString(string(body))), &pbVal)
-				if err != nil {
+				if err = protojson.Unmarshal(
+					[]byte(f.Connection.ParseText(f.parseGlobalVariablesJSON(string(body)))),
+					&pbVal,
+				); err != nil {
 					return nil, err
 				}
 				return &pbVal, nil

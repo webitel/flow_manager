@@ -249,7 +249,7 @@ func (r *router) buildRequest(c model.Connection, scope *Flow, props map[string]
 							string(body),
 							model.ParseOptionsConfig{
 								ParseOptions: []model.ParseOption{model.ParseOptionJson},
-								TextParsers:  []model.TextParser{scope.parseGlobalVariables},
+								TextParsers:  []model.TextParser{scope.parseGlobalVariablesJSON},
 							},
 						),
 					)
