@@ -36,6 +36,10 @@ func (r *Router) recvMessage(ctx context.Context, scope *flow.Flow, conv Convers
 		conv.Set(ctx, model.Variables{
 			argv.Set: "",
 		})
+
+		if err == model.ErrChatUnavailable {
+			scope.SetCancel()
+		}
 		return nil, err
 	}
 

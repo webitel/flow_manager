@@ -428,10 +428,6 @@ func (f *FlowManager) Shutdown() {
 		f.cc.Stop()
 	}
 
-	if f.chatManager != nil {
-		f.chatManager.Stop()
-	}
-
 	if f.AiBots != nil {
 		f.AiBots.Stop()
 	}
@@ -443,6 +439,11 @@ func (f *FlowManager) Shutdown() {
 	close(f.stop)
 	<-f.stopped
 	f.StopServers()
+
+	// stopped after the servers, until then chat requests may still close conversations
+	if f.chatManager != nil {
+		f.chatManager.Stop()
+	}
 
 	if f.otelShutdownFunc != nil {
 		f.otelShutdownFunc(f.ctx)
