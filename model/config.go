@@ -34,6 +34,7 @@ type Config struct {
 	ExternalSQLSettings          ExternalSQLSettings   `json:"external_sql_settings"`
 	ProxyConfigFile              string                `json:"proxy_config_file" flag:"proxy_config_file||Proxy settings file (http_proxy/https_proxy/no_proxy) watched for changes" env:"PROXY_CONFIG_FILE"`
 	Health                       HealthSettings        `json:"health"`
+	CallHistorySettings          CallHistorySettings   `json:"call_history_settings"`
 }
 
 type HealthSettings struct {
@@ -105,6 +106,10 @@ type WebHookSettings struct {
 type MQSettings struct {
 	Url   string `json:"url" flag:"amqp|amqp://admin:admin@rabbit:5672?heartbeat=10|AMQP connection" env:"AMQP"`
 	UseIM bool   `json:"use_im" flag:"use_im|false|Use IM handlers" env:"USE_IM"`
+}
+
+type CallHistorySettings struct {
+	Timeout int `json:"timeout" flag:"call_history_timeout|60|Seconds one batch of moving finished calls to history may run" env:"CALL_HISTORY_TIMEOUT"`
 }
 
 type ExternalSQLSettings struct {

@@ -78,7 +78,7 @@ type CallStore interface {
 	SetState(call *model.CallAction) *model.AppError
 	SetBridged(call *model.CallActionBridge) *model.AppError
 	SetHangup(call *model.CallActionHangup) *model.AppError
-	MoveToHistory() ([]model.MissedCall, *model.AppError)
+	MoveToHistory(ctx context.Context) (missed []model.MissedCall, moved int, err *model.AppError)
 	Delete(id string) *model.AppError
 	UpdateFrom(id string, name, number, destination *string) *model.AppError
 	SaveTranscript(transcribe *model.CallActionTranscript) *model.AppError
