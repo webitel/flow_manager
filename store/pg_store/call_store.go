@@ -413,6 +413,28 @@ from ins as i`)
 	return missedCalls, len(rows), nil
 }
 
+func (s SqlCallStore) DeleteIdle(ctx context.Context, maxAgeSec int) (int, *model.AppError) {
+	res, err := s.GetMaster().WithContext(ctx).Exec(`
+		delete from call_center.cc_calls
+		where state = 'idle'
+    		and hangup_at is null
+      		and coalesce(created_at, "timestamp") < now() - (:MaxAge::int || ' sec')::interval`,
+		map[string]any{
+			"MaxAge": maxAgeSec,
+		},
+	)
+	if err != nil {
+		return 0, model.NewAppError("SqlCallStore.DeleteIdle", "store.sql_call.delete_idle.error", nil, err.Error(), extractCodeFromErr(err))
+	}
+
+	count, err := res.RowsAffected()
+	if err != nil {
+		return 0, model.NewAppError("SqlCallStore.DeleteIdle", "store.sql_call.delete_idle.error", nil, err.Error(), extractCodeFromErr(err))
+	}
+
+	return int(count), nil
+}
+
 func (s SqlCallStore) UpdateFrom(id string, name, number, destination *string) *model.AppError {
 	_, err := s.GetMaster().Exec(`update call_center.cc_calls
 set from_number = coalesce(:Number, from_number),

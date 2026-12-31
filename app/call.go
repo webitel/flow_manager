@@ -13,6 +13,10 @@ import (
 
 const (
 	refreshMissedNotification = "refresh_missed"
+
+	defaultIdleInterval = 600
+	defaultIdleMaxAge   = 600
+	idleCleanupTimeout  = time.Minute
 )
 
 /*
@@ -24,6 +28,7 @@ type callWatcher struct {
 	fm                 *FlowManager
 	startOnce          sync.Once
 	callHistoryWatcher *discovery.Watcher
+	idleWatcher        *discovery.Watcher
 }
 
 func NewCallWatcher(fm *FlowManager) *callWatcher {
@@ -35,16 +40,26 @@ func NewCallWatcher(fm *FlowManager) *callWatcher {
 
 func (c *callWatcher) Start() {
 	c.startOnce.Do(func() {
-		go func() {
-			c.callHistoryWatcher = discovery.MakeWatcher("call-history", 1000, c.storeHangupCalls)
-			c.callHistoryWatcher.Start()
-		}()
+		interval := c.fm.Config().CallHistorySettings.IdleInterval
+		if interval <= 0 {
+			interval = defaultIdleInterval
+		}
+
+		c.callHistoryWatcher = discovery.MakeWatcher("call-history", 1000, c.storeHangupCalls)
+		c.idleWatcher = discovery.MakeWatcher("call-idle", interval*1000, c.deleteIdleCalls)
+
+		go c.callHistoryWatcher.Start()
+		go c.idleWatcher.Start()
 	})
 }
 
 func (c *callWatcher) Stop() {
 	if c.callHistoryWatcher != nil {
 		c.callHistoryWatcher.Stop()
+	}
+
+	if c.idleWatcher != nil {
+		c.idleWatcher.Stop()
 	}
 }
 
@@ -163,6 +178,27 @@ func (c *callWatcher) storeHangupCalls() {
 
 	for _, m := range missed {
 		c.fm.NotificationMissedCalls(m)
+	}
+}
+
+func (c *callWatcher) deleteIdleCalls() {
+	maxAge := c.fm.Config().CallHistorySettings.IdleMaxAge
+	if maxAge <= 0 {
+		maxAge = defaultIdleMaxAge
+	}
+
+	ctx, cancel := context.WithTimeout(c.fm.ctx, idleCleanupTimeout)
+	defer cancel()
+
+	deleted, err := c.fm.Store.Call().DeleteIdle(ctx, maxAge)
+	if err != nil {
+		wlog.Error("deleting idle calls", wlog.Err(err))
+
+		return
+	}
+
+	if deleted != 0 {
+		wlog.Info("deleted idle calls", wlog.Int("count", deleted))
 	}
 }
 
