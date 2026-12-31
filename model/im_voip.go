@@ -27,6 +27,10 @@ type ImVoipPeer struct {
 	Id string
 	// SessionId is the SIP authenticated device session (OpenSIPS auth_id) of the IM end-User caller.
 	SessionId string
+	// UserId is the IM end-User caller (im-contact.id) VIA the App (UserApp).
+	UserId string
+	// UserApp is the App (client_id) the UserId is signed-in VIA.
+	UserApp string
 }
 
 type ImVoipResolver interface {

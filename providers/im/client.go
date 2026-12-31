@@ -202,6 +202,8 @@ func voipInputPeer(from *model.ImVoipPeer) *v.InputPeer {
 		return nil
 	case from.SessionId != "":
 		return &v.InputPeer{Kind: &v.InputPeer_SessionId{SessionId: from.SessionId}}
+	case from.UserId != "":
+		return &v.InputPeer{Kind: &v.InputPeer_User{User: &v.InputUser{Id: from.UserId, App: from.UserApp}}}
 	case from.Id != "":
 		return &v.InputPeer{Kind: &v.InputPeer_Id{Id: from.Id}}
 	default:

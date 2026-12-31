@@ -194,7 +194,14 @@ func resolveImEndpoint(ctx context.Context, r *Router, call model.Call, e *model
 		return
 	}
 
-	contact, err := resolver.GetVoipContact(ctx, int64(call.DomainId()), id, imVoipCaller(call))
+	from := imVoipCaller(call)
+	callerId := ""
+	if peer := imEndpointCaller(src); peer != nil {
+		from = peer
+		callerId = peer.Id + peer.UserId // one of them is set
+	}
+
+	contact, err := resolver.GetVoipContact(ctx, int64(call.DomainId()), id, from)
 	if err != nil {
 		call.Log().Error("resolve im endpoint "+id+": "+err.Error(), wlog.Err(err))
 		e.HangupCause = "DESTINATION_OUT_OF_ORDER"
@@ -228,6 +235,56 @@ func resolveImEndpoint(ctx context.Context, r *Router, call model.Call, e *model
 	for k, v := range contact.Variables {
 		e.Variables = append(e.Variables, fmt.Sprintf("%s='%s'", k, v))
 	}
+
+	if callerId != "" {
+		setImEndpointCallerId(ctx, resolver, call, e, callerId)
+	}
+}
+
+// imEndpointCaller is the caller of the IM endpoint set by the schema:
+// "im": {"id": "<im-contact.id>", "app": "<client_id>"} ; nil - not set.
+// With the app it is the IM end-User VIA that App, otherwise the [bot] or [webitel] user contact.
+func imEndpointCaller(src model.ApplicationObject) *model.ImVoipPeer {
+	im, ok := src["im"].(map[string]interface{})
+	if !ok {
+		return nil
+	}
+
+	id := getStringValueFromMap("id", im, "")
+	if id == "" {
+		return nil
+	}
+
+	if app := getStringValueFromMap("app", im, ""); app != "" {
+		return &model.ImVoipPeer{UserId: id, UserApp: app}
+	}
+
+	return &model.ImVoipPeer{Id: id}
+}
+
+// setImEndpointCallerId sets the caller name and number of the IM endpoint leg to the caller's IM contact.
+func setImEndpointCallerId(ctx context.Context, resolver model.ImVoipResolver, call model.Call, e *model.Endpoint, id string) {
+	// lookup only: the caller is declined, its name and SIP user are returned anyway
+	caller, err := resolver.GetVoipContact(ctx, int64(call.DomainId()), id, nil)
+	if err != nil {
+		call.Log().Error("resolve im caller "+id+": "+err.Error(), wlog.Err(err))
+		return
+	}
+
+	if caller == nil || caller.Id == "" {
+		return
+	}
+
+	name := caller.Name
+	if name == "" {
+		name = caller.Id
+	}
+
+	// per leg ([]) FreeSWITCH applies the origination_caller_id_* only ; effective_caller_id_* - the <> globals
+	e.Variables = append(e.Variables,
+		fmt.Sprintf("origination_caller_id_name='%s'", name),
+		fmt.Sprintf("origination_caller_id_number=%s", caller.Id),
+	)
 }
 
 func replaceBridgeRequest(c model.Connection, arr interface{}) (model.Applications, *model.AppError) {
