@@ -441,16 +441,12 @@ func (a *AMQP) handleCallMediaStats(data []byte) {
 	callStats.AppId = model.OpensipsExchange
 	callStats.Event = model.CallActionStatsName
 	callStats.Timestamp = model.GetMillis()
-	if callStats.RTP.RoundTrip.Average > 0 {
-		callStats.RTP.RoundTrip.Average /= 1000
-		callStats.RTP.RoundTrip.Max /= 1000
-		callStats.RTP.RoundTrip.Min /= 1000
+	if rtt := callStats.RTP.RoundTrip; rtt.Average != nil && *rtt.Average > 0 {
+		divide(1000, rtt.Average, rtt.Max, rtt.Min)
 	}
 
-	if callStats.RTP.Mos.Average > 0 {
-		callStats.RTP.Mos.Average /= 10
-		callStats.RTP.Mos.Min /= 10
-		callStats.RTP.Mos.Max /= 10
+	if mos := callStats.RTP.Mos; mos.Average != nil && *mos.Average > 0 {
+		divide(10, mos.Average, mos.Min, mos.Max)
 	}
 
 	//
@@ -490,6 +486,14 @@ func (a *AMQP) handleCallMediaStats(data []byte) {
 	if err != nil {
 		wlog.Error(fmt.Sprintf("Failed to send call stats message %s: %s", string(data), err.Error()))
 		return
+	}
+}
+
+func divide(by float32, values ...*float32) {
+	for _, v := range values {
+		if v != nil {
+			*v /= by
+		}
 	}
 }
 

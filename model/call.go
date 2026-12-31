@@ -164,18 +164,20 @@ func (e *CallEndpoint) GetName() *string {
 }
 
 type RTPAggregate struct {
-	Average float32 `json:"average"`
-	Min     float32 `json:"min"`
-	MinAt   float32 `json:"min_at"`
-	Max     float32 `json:"max"`
-	MaxAt   float32 `json:"max_at"`
+	Average *float32 `json:"average,omitempty"`
+	Min     *float32 `json:"min,omitempty"`
+	MinAt   *float32 `json:"min_at,omitempty"`
+	Max     *float32 `json:"max,omitempty"`
+	MaxAt   *float32 `json:"max_at,omitempty"`
 }
 
 type RtpStats struct {
-	Mos        RTPAggregate `json:"mos"`
-	Jitter     RTPAggregate `json:"jitter"`
-	RoundTrip  RTPAggregate `json:"roundtrip"`
-	PacketLoss RTPAggregate `json:"packetloss"`
+	Mos           RTPAggregate `json:"mos"`
+	Jitter        RTPAggregate `json:"jitter"`
+	RoundTrip     RTPAggregate `json:"roundtrip"`
+	PacketLoss    RTPAggregate `json:"packetloss"`
+	CallerPackets *int64       `json:"caller_packets,omitempty"`
+	CalleePackets *int64       `json:"callee_packets,omitempty"`
 }
 
 type CallMediaStats struct {
