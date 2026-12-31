@@ -110,6 +110,9 @@ type MQSettings struct {
 
 type CallHistorySettings struct {
 	Timeout int `json:"timeout" flag:"call_history_timeout|60|Seconds one batch of moving finished calls to history may run" env:"CALL_HISTORY_TIMEOUT"`
+
+	IdleInterval int `json:"idle_interval" flag:"call_history_idle_interval|600|Seconds between cleanups of calls stuck in idle state" env:"CALL_HISTORY_IDLE_INTERVAL"`
+	IdleMaxAge   int `json:"idle_max_age" flag:"call_history_idle_max_age|600|Seconds after which a call still in idle state is deleted" env:"CALL_HISTORY_IDLE_MAX_AGE"`
 }
 
 type ExternalSQLSettings struct {
