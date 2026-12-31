@@ -229,6 +229,8 @@ func resolveImEndpoint(ctx context.Context, r *Router, call model.Call, e *model
 	e.Variables = append(e.Variables,
 		"sip_h_X-Webitel-Direction=internal",
 		fmt.Sprintf("sip_h_X-Webitel-Domain-Id=%d", call.DomainId()),
+		// From host: the IM contacts realm, not the media server address
+		fmt.Sprintf("sip_invite_domain=%s", contact.Realm),
 		fmt.Sprintf("effective_callee_id_name='%s'", name),
 		fmt.Sprintf("effective_callee_id_number=%s", contact.Id),
 	)
