@@ -61,6 +61,8 @@ on conflict (id)
 				'contact_duplicate', call_center.cc_calls.params -> 'contact_duplicate'))
 			else EXCLUDED.params end,
         heartbeat = EXCLUDED.heartbeat,
+		state = case when call_center.cc_calls.state = 'idle' then EXCLUDED.state else call_center.cc_calls.state end,
+		"timestamp" = coalesce(call_center.cc_calls."timestamp", EXCLUDED."timestamp"),
         destination_name = EXCLUDED.destination_name,
         contact_id = EXCLUDED.contact_id
 		`, map[string]any{
@@ -216,9 +218,14 @@ where id = :Id;`, map[string]any{
 	return nil
 }
 
-func (s SqlCallStore) MoveToHistory() ([]model.MissedCall, *model.AppError) {
-	var missedCalls []model.MissedCall
-	_, err := s.GetMaster().Select(&missedCalls, `with hb as materialized (
+func (s SqlCallStore) MoveToHistory(ctx context.Context) ([]model.MissedCall, int, *model.AppError) {
+	var rows []struct {
+		model.MissedCall
+
+		Missed bool `db:"missed"`
+	}
+
+	_, err := s.GetMaster().WithContext(ctx).Select(&rows, `with hb as materialized (
 	update call_center.cc_calls
 	set state = 'hangup',
 		sip_code = 604,
@@ -258,6 +265,11 @@ legs as materialized (
     union
     select c.id, ch.id
     from del_calls c join call_center.cc_calls ch on ch.transfer_from = c.id
+),
+orphans_del as (
+    delete
+    from call_center.cc_calls o
+    where o.direction is null and o.hangup_at < now() - '1 hour'::interval
 ),
 ins as (
     insert
@@ -375,11 +387,13 @@ from (
     on conflict do nothing
     returning  id, parent_id::uuid, bridged_id, user_id, domain_id
 )
-select id, user_id, domain_id
-from ins
-where bridged_id is null and parent_id is not null and user_id is not null`)
+select i.id,
+    coalesce(i.user_id, 0) as user_id,
+    i.domain_id,
+    i.bridged_id is null and i.parent_id is not null and i.user_id is not null as missed
+from ins as i`)
 	if err != nil {
-		return nil, model.NewAppError(
+		return nil, 0, model.NewAppError(
 			"SqlCallStore.MoveToHistory",
 			"store.sql_call.move_to_store.error",
 			nil,
@@ -388,7 +402,15 @@ where bridged_id is null and parent_id is not null and user_id is not null`)
 		)
 	}
 
-	return missedCalls, nil
+	var missedCalls []model.MissedCall
+
+	for _, row := range rows {
+		if row.Missed {
+			missedCalls = append(missedCalls, row.MissedCall)
+		}
+	}
+
+	return missedCalls, len(rows), nil
 }
 
 func (s SqlCallStore) UpdateFrom(id string, name, number, destination *string) *model.AppError {

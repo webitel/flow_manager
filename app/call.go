@@ -1,6 +1,7 @@
 package app
 
 import (
+	"context"
 	"sync"
 	"time"
 
@@ -137,13 +138,31 @@ func (f *FlowManager) handleCallAction(data model.CallActionData) {
 }
 
 func (c *callWatcher) storeHangupCalls() {
-	if missed, err := c.fm.Store.Call().MoveToHistory(); err != nil {
-		wlog.Error(err.Error())
+	timeout := time.Duration(c.fm.Config().CallHistorySettings.Timeout) * time.Second
+	if timeout <= 0 {
+		timeout = time.Minute
+	}
+
+	ctx, cancel := context.WithTimeout(c.fm.ctx, timeout)
+	defer cancel()
+
+	start := time.Now()
+
+	missed, moved, err := c.fm.Store.Call().MoveToHistory(ctx)
+	if err != nil {
+		wlog.Error("moving ended calls to history", wlog.Err(err), wlog.String("duration", time.Since(start).String()))
+
 		time.Sleep(time.Second * 5)
-	} else if len(missed) != 0 {
-		for _, v := range missed {
-			c.fm.NotificationMissedCalls(v)
-		}
+
+		return
+	}
+
+	if moved != 0 {
+		wlog.Info("moved ended calls to history", wlog.Int("count", moved), wlog.String("duration", time.Since(start).String()))
+	}
+
+	for _, m := range missed {
+		c.fm.NotificationMissedCalls(m)
 	}
 }
 
