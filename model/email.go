@@ -1,6 +1,7 @@
 package model
 
 import (
+	"context"
 	"crypto/rand"
 	"encoding/json"
 	"fmt"
@@ -106,6 +107,12 @@ type EmailConnection interface {
 	SchemaId() int
 	Reply(text string) (*Email, *AppError)
 	Email() *Email
+}
+
+// EmailEventLauncher starts the Flow of an email-service event; nil means its
+// goroutine runs, and conn is closed once flow.Route returns.
+type EmailEventLauncher interface {
+	LaunchEmailEvent(ctx context.Context, conn EmailConnection) *AppError
 }
 
 type ReplyEmail struct {

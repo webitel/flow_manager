@@ -33,6 +33,7 @@ import (
 	"github.com/webitel/flow_manager/mq/rabbit"
 	"github.com/webitel/flow_manager/providers/channel"
 	"github.com/webitel/flow_manager/providers/email"
+	"github.com/webitel/flow_manager/providers/emailevent"
 	"github.com/webitel/flow_manager/providers/fs"
 	"github.com/webitel/flow_manager/providers/grpc"
 	"github.com/webitel/flow_manager/providers/im"
@@ -65,6 +66,8 @@ type FlowManager struct {
 	channelServer model.Server
 	httpServer    model.NetServer
 	imServer      model.Server
+	// emailEventServer is nil unless email_events is enabled.
+	emailEventServer model.Server
 
 	schemaCache model.ObjectCache
 	chatManager *grpc.ChatManager
@@ -302,6 +305,13 @@ func NewFlowManager() (outApp *FlowManager, outErr error) {
 		SysURL:         sysURL,
 	})
 	fm.mailServer = email.New(fm.storage, fm.Store.Email(), fm.Config().DebugImap)
+	if config.EmailEvents.Enabled {
+		srv, err := emailevent.NewServer(fm.id, config.EmailEvents, config.MQSettings.Url, fm.Store.EmailEvent(), fm.log, config.Log.Otel)
+		if err != nil {
+			return nil, err
+		}
+		fm.emailEventServer = srv
+	}
 	fm.eventQueue = mq.NewMQ(rabbit.NewRabbitMQ(fm.Config().MQSettings, fm.id))
 	go fm.listenSystemSettingsEvents(fm.eventQueue.ConsumeSystemSettingsEvents())
 	fm.channelServer = channel.New(fm.eventQueue.ConsumeExec())
@@ -393,6 +403,21 @@ func NewFlowManager() (outApp *FlowManager, outErr error) {
 func (f *FlowManager) Shutdown() {
 	wlog.Info("stopping Server...")
 
+	// Not ready first (Shutdown below drains again, a no-op); then email Flows, which still need
+	// the listener, discovery and call_center, stop alongside the drain hold within TimeoutStopSec.
+	if f.health != nil {
+		f.health.Drain()
+	}
+
+	emailStopped := make(chan struct{})
+	go func() {
+		defer close(emailStopped)
+
+		if f.emailEventServer != nil {
+			f.emailEventServer.Stop()
+		}
+	}()
+
 	if f.health != nil {
 		ctx, cancel := context.WithTimeout(context.Background(),
 			time.Duration(f.Config().Health.StopTimeout)*time.Second)
@@ -403,6 +428,8 @@ func (f *FlowManager) Shutdown() {
 
 		cancel()
 	}
+
+	<-emailStopped
 
 	if f.proxyWatchStop != nil {
 		f.proxyWatchStop()
