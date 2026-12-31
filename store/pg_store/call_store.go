@@ -823,11 +823,11 @@ func (s SqlCallStore) SaveMediaStats(stats *model.CallActionMediaStats) *model.A
                                                 packetloss_avg, packetloss_min, packetloss_min_at, packetloss_max,
   packetloss_max_at,
                                                 roundtrip_avg, roundtrip_max, roundtrip_max_at, roundtrip_min,
-  roundtrip_min_at)
+  roundtrip_min_at, caller_packets, callee_packets)
   values (now(), :SipId, :DomainId, :UserId, :MosAvg, :MosMin, :MosMinAt, :MosMax, :MosMaxAt, :JitterAvg, :JitterMin,
           :JitterMinAt, :JitterMax, :JitterMaxAt, :PacketlossAvg, :PacketlossMin, :PacketlossMinAt, :PacketlossMax,
   :PacketlossMaxAt,
-          :RoundtripAvg, :RoundtripMax, :RoundtripMaxAt, :RoundtripMin, :RoundtripMinAt)
+          :RoundtripAvg, :RoundtripMax, :RoundtripMaxAt, :RoundtripMin, :RoundtripMinAt, :CallerPackets, :CalleePackets)
   on conflict (sip_id, domain_id) do update set
           created_at        = now(),
           user_id           = excluded.user_id,
@@ -850,7 +850,9 @@ func (s SqlCallStore) SaveMediaStats(stats *model.CallActionMediaStats) *model.A
           roundtrip_max     = excluded.roundtrip_max,
           roundtrip_max_at  = excluded.roundtrip_max_at,
           roundtrip_min     = excluded.roundtrip_min,
-          roundtrip_min_at  = excluded.roundtrip_min_at`, map[string]any{
+          roundtrip_min_at  = excluded.roundtrip_min_at,
+          caller_packets    = excluded.caller_packets,
+          callee_packets    = excluded.callee_packets`, map[string]any{
 		"DomainId":        stats.DomainId,
 		"SipId":           stats.SipId,
 		"UserId":          stats.UserId,
@@ -874,6 +876,8 @@ func (s SqlCallStore) SaveMediaStats(stats *model.CallActionMediaStats) *model.A
 		"RoundtripMaxAt":  stats.RTP.RoundTrip.MaxAt,
 		"RoundtripMin":    stats.RTP.RoundTrip.Min,
 		"RoundtripMinAt":  stats.RTP.RoundTrip.MinAt,
+		"CallerPackets":   stats.RTP.CallerPackets,
+		"CalleePackets":   stats.RTP.CalleePackets,
 	})
 	if err != nil {
 		return model.NewAppError("SqlCallStore.SaveMediaStats", "store.sql_call.media.error",
